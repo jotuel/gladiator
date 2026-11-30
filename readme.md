@@ -5,6 +5,9 @@ featuring a formally verified hex, action & budget-reconciliation core, a compac
 fixed-point (`Q10`) per-bee representation, offline training (behavior cloning + self-play
 REINFORCE), exported quantized weights, and parallel per-bee inference via `IO.fork` + `IO.join`.
 
+> [!IMPORTANT]
+> Training recipe purposefully omitted as it is a competition.
+
 ## Structure
 
 - `hex.bend` — Doubled-width hex math (`step`, `opposite`, `hexDistance`), signed `Int`,
@@ -46,3 +49,9 @@ Or via environment variables:
 ```sh
 ARENA_HOST=localhost:8000 ARENA_GAME_ID=<gameid> ARENA_NAME=bend-policy bend policy-agent-bend/agent.bend
 ```
+### or via Dockerfile
+
+ ```sh
+   docker build -t gladiator-agent .
+   docker run --rm gladiator-agent <host> <gameid> <name>
+ ```
