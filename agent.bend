@@ -366,7 +366,7 @@ def connectTurnLoop(
     case Fail{error}:
       IO.die(Unit, 1, "ws connect failed")
     case Done{conn}:
-      turnLoop(U32.to_nat(2048), cfg, join, net, 30000, LoopState{conn, None{}, False{}})
+      turnLoop(U32.to_nat(2048), cfg, join, net, 0, LoopState{conn, None{}, False{}})
 
 def runAgent(cfg: Proto.Config) -> IO(Unit):
   match cfg:
