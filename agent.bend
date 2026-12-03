@@ -162,28 +162,28 @@ def actionsFromIndices(idxs: List<&2, Nat>) -> List<&2, Hex.Action>:
     case Con{idx, rest}:
       consMaybeAction(Hex.actionOfIndex(idx), actionsFromIndices(rest))
 
-def prepBeePure(+state: Hex.FullGameState, fmem: Features.FieldMem, +bee: Hex.BeeInfo) -> BeePrep:
+def prepBeePure(+state: Hex.FullGameState, tmaps: Features.TurnMaps, +bee: Hex.BeeInfo) -> BeePrep:
   match bee:
     case Hex.BeeInfo{coords, coordStr, hasFlower}:
-      feats : List<&2, Policy.I32> = Features.extractWithMem(state, fmem, bee)
+      feats : List<&2, Policy.I32> = Features.extractWithMaps(state, tmaps, bee)
       mask : List<&2, Bool> = Hex.legalActions(state, bee)
       BeePrep{coordStr, feats, mask}
 
-def prepBee(state: Hex.FullGameState, fmem: Features.FieldMem, bee: Hex.BeeInfo) -> IO(BeePrep):
-  IO.pure(BeePrep, prepBeePure(state, fmem, bee))
+def prepBee(state: Hex.FullGameState, tmaps: Features.TurnMaps, bee: Hex.BeeInfo) -> IO(BeePrep):
+  IO.pure(BeePrep, prepBeePure(state, tmaps, bee))
 
 def forkBees(
   bees: List<&2, Hex.BeeInfo>,
   +state: Hex.FullGameState,
-  +fmem: Features.FieldMem
+  +tmaps: Features.TurnMaps
 ) -> IO(List<&1, Chan(BeePrep)>):
   match bees:
     case Nil{}:
       IO.pure(List<&1, Chan(BeePrep)>, Nil{})
     case Con{bee, rest}:
       do IO<List<&1, Chan(BeePrep)>>:
-        ch : Chan(BeePrep) <- IO.fork(BeePrep, prepBee(state, fmem, bee))
-        chs : List<&1, Chan(BeePrep)> <- forkBees(rest, state, fmem)
+        ch : Chan(BeePrep) <- IO.fork(BeePrep, prepBee(state, tmaps, bee))
+        chs : List<&1, Chan(BeePrep)> <- forkBees(rest, state, tmaps)
         return (Con{ch, chs} : List<&1, Chan(BeePrep)>)
 
 def joinBees(chans: List<&1, Chan(BeePrep)>) -> IO(List<&2, BeePrep>):
@@ -233,6 +233,38 @@ def decidePreps(preps: List<&2, BeePrep>, net: Policy.Network) -> Policy.Network
     case Con{BeePrep{coordStr, feats, mask}, rest}:
       decidePrepsLoop(rest, finishBeeDecision(coordStr, mask, Policy.forward(feats, net)), Nil{})
 
+def isHighPrioAct(ma: Maybe<&2, Hex.Action>) -> Bool:
+  match ma:
+    case Some{Hex.ActAttack{d}}:
+      True{}
+    case Some{Hex.ActForage{}}:
+      True{}
+    case Some{Hex.ActBuildHive{}}:
+      True{}
+    case _:
+      False{}
+
+def appendDecisions(xs: List<&2, Budget.BeeDecision>, ys: List<&2, Budget.BeeDecision>) -> List<&2, Budget.BeeDecision>:
+  match xs:
+    case Nil{}:
+      ys
+    case Con{h, t}:
+      Con{h, appendDecisions(t, ys)}
+
+def splitPrioGo(
+  xs: List<&2, Budget.BeeDecision>,
+  +hi: List<&2, Budget.BeeDecision>,
+  +lo: List<&2, Budget.BeeDecision>
+) -> List<&2, Budget.BeeDecision>:
+  match xs:
+    case Nil{}:
+      appendDecisions(revDecisions(hi, Nil{}), revDecisions(lo, Nil{}))
+    case Con{Budget.BeeDecision{+cs, +pri, +fb}, rest}:
+      +isHi : Bool = isHighPrioAct(pri)
+      hi2 : List<&2, Budget.BeeDecision> = Bool.pick(List<&2, Budget.BeeDecision>, isHi, Con{Budget.BeeDecision{cs, pri, fb}, hi}, hi)
+      lo2 : List<&2, Budget.BeeDecision> = Bool.pick(List<&2, Budget.BeeDecision>, isHi, lo, Con{Budget.BeeDecision{cs, pri, fb}, lo})
+      splitPrioGo(rest, hi2, lo2)
+
 def reconcileThinkResult(
   fmem2: Features.FieldMem,
   res: Policy.Network & List<&2, Budget.BeeDecision>,
@@ -248,8 +280,9 @@ def reconcileThinkResult(
   numHives: Nat
 ) -> Features.FieldMem & Policy.Network & List<&2, Hex.Order>:
   (net2, decisions) = res
+  ordered : List<&2, Budget.BeeDecision> = splitPrioGo(decisions, Nil{}, Nil{})
   orders : List<&2, Hex.Order> = Budget.reconcileBudgets(
-    decisions,
+    ordered,
     myHives,
     hexMap,
     U32.to_nat(myResources),
@@ -266,8 +299,9 @@ def think(+state: Hex.FullGameState, fmem: Features.FieldMem, net: Policy.Networ
   match state:
     case Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, myPlayer, myResources, hexMap, cells, +myBees, +myHives}:
       +fmem2 : Features.FieldMem = Features.updateFieldMem(fmem, state)
+      tmaps : Features.TurnMaps = Features.buildTurnMaps(state, fmem2)
       do IO<Features.FieldMem & Policy.Network & List<&2, Hex.Order>>:
-        chans : List<&1, Chan(BeePrep)> <- forkBees(myBees, state, fmem2)
+        chans : List<&1, Chan(BeePrep)> <- forkBees(myBees, state, tmaps)
         preps : List<&2, BeePrep> <- joinBees(chans)
         return reconcileThinkResult(
           fmem2,

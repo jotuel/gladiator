@@ -222,23 +222,21 @@ law golden_feature_vector:
    == [
      Policy.I32{False{}, 0},    Policy.I32{False{}, 256},  Policy.I32{False{}, 256},  Policy.I32{False{}, 1024},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{False{}, 1024}, Policy.I32{False{}, 768},  Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 1024},
+     Policy.I32{False{}, 1024}, Policy.I32{False{}, 768},  Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 512},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{True{},  1024}, Policy.I32{False{}, 512},
-     Policy.I32{False{}, 0},    Policy.I32{True{},  1024},
-     Policy.I32{True{},  1024}, Policy.I32{True{},  512},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 256},
      Policy.I32{False{}, 170},  Policy.I32{False{}, 170},  Policy.I32{False{}, 170},  Policy.I32{False{}, 128}
    ]
    : List<&2, Policy.I32>}
 
-# Rock-obstacle BFS test: bee at (2,4), rock at (2,6), flower field at (2,8),
+# Rock-obstacle multi-source BFS test: bee at (2,4), rock at (2,6), flower field at (2,8),
 # walkable detour (2,4) -> NE (1,5) -> E (1,7) -> SE (2,8).
-# Straight-line would emit E (0, +1024); BFS must emit NE (-1024, +512) at [34..35].
+# Multi-source BFS sets isStepTowardField = 1024 on NE (index 11) and 0 on E (index 6).
 law golden_bfs_around_rock:
   {Features.extract(
     Proto.parseFullGameStateJson(
@@ -248,14 +246,12 @@ law golden_bfs_around_rock:
    == [
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{True{},  1024}, Policy.I32{False{}, 512},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 1024}
