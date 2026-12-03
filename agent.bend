@@ -8,6 +8,7 @@ import ./weights.bend as Weights
 import bend-kit-http@0.45.1.0/http.bend as Http
 import bend-kit-http@0.45.1.0/pure.bend as Pure
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
+import bend-kit-dns@0.8.1.0/dns.bend as Dns
 import bend-kit-websocket@0.5.0.0/websocket.bend as WS
 
 type LoopState is Type:
@@ -318,8 +319,8 @@ def stepRecvResult(
   lastPlayed: Maybe<&2, U32>
 ) -> IO(LoopState):
   match res:
-    case Fail{error}:
-      IO.die(LoopState, 1, "websocket read failed")
+    case Fail{(code, msg)}:
+      IO.die(LoopState, 1, "websocket read failed (" ++ U32.show(code) ++ "): " ++ msg)
     case Done{ev}:
       handleIncoming(ev, cfg, join, net, c, lastPlayed)
 
@@ -363,10 +364,38 @@ def connectTurnLoop(
   net: Policy.Network
 ) -> IO(Unit):
   match got:
-    case Fail{error}:
-      IO.die(Unit, 1, "ws connect failed")
+    case Fail{(code, msg)}:
+      IO.die(Unit, 1, "ws connect failed (" ++ U32.show(code) ++ "): " ++ msg)
     case Done{conn}:
       turnLoop(U32.to_nat(2048), cfg, join, net, 0, LoopState{conn, None{}, False{}})
+
+def orElseWs(
+  got: Result<&1, &1, U32 & String, WS.Conn>,
+  fallback: IO(Result<&1, &1, U32 & String, WS.Conn>)
+) -> IO(Result<&1, &1, U32 & String, WS.Conn>):
+  match got:
+    case Done{conn}:
+      IO.pure(Result<&1, &1, U32 & String, WS.Conn>, Done{conn})
+    case Fail{err}:
+      fallback
+
+def connectWsAll(
+  ips: List<&2, String>,
+  +port: U32,
+  +hostname: String,
+  +wsPath: String
+) -> IO(Result<&1, &1, U32 & String, WS.Conn>):
+  match ips:
+    case Nil{}:
+      IO.pure(Result<&1, &1, U32 & String, WS.Conn>, Fail{(0, "dns resolve failed for " ++ hostname)})
+    case Con{ip, rest}:
+      match rest:
+        case Nil{}:
+          WS.connect(ip, port, hostname, wsPath, False{}, 65536, 30000)
+        case Con{nextIp, tail}:
+          do IO<Result<&1, &1, U32 & String, WS.Conn>>:
+            got : Result<&1, &1, U32 & String, WS.Conn> <- WS.connect(ip, port, hostname, wsPath, False{}, 65536, 30000)
+            orElseWs(got, connectWsAll(Con{nextIp, tail}, port, hostname, wsPath))
 
 def runAgent(cfg: Proto.Config) -> IO(Unit):
   match cfg:
@@ -375,7 +404,8 @@ def runAgent(cfg: Proto.Config) -> IO(Unit):
         join : Proto.JoinInfo <- joinGame(Proto.Config{host, hostname, port, gameId, name})
         net : Policy.Network = Weights.network()
         wsPath : String = "/ws?id=" ++ Proto.urlEncode(gameId)
-        got : Result<&1, &1, U32 & String, WS.Conn> <- WS.connect(hostname, port, host, wsPath, False{}, 65536, 30000)
+        ips : List<&2, String> <- Dns.resolve.all(hostname)
+        got : Result<&1, &1, U32 & String, WS.Conn> <- connectWsAll(ips, port, hostname, wsPath)
         connectTurnLoop(got, Proto.Config{host, hostname, port, gameId, name}, join, net)
 
 def main() -> IO(Unit):
