@@ -313,6 +313,7 @@ type Action is Data:
   ActForage{}
   ActBuildWall{dir: Direction}
   ActBuildHive{}
+  ActStay{}
 
 def actionOfIndex(idx: Nat) -> Maybe<&2, Action>:
   match idx:
@@ -356,7 +357,9 @@ def actionOfIndex(idx: Nat) -> Maybe<&2, Action>:
       Some{ActBuildWall{DirSE{}}}
     case 19n:
       Some{ActBuildHive{}}
-    case 20n+p:
+    case 20n:
+      Some{ActStay{}}
+    case 21n+p:
       None{}
 
 def indexOfAction(act: Action) -> Nat:
@@ -371,6 +374,8 @@ def indexOfAction(act: Action) -> Nat:
       Nat.add(13n, directionToNat(d))
     case ActBuildHive{}:
       19n
+    case ActStay{}:
+      20n
 
 def actionToOrder(coords: String, act: Action) -> Order:
   match act:
@@ -384,6 +389,8 @@ def actionToOrder(coords: String, act: Action) -> Order:
       Order{"BUILD_WALL", coords, True{}, d}
     case ActBuildHive{}:
       Order{"BUILD_HIVE", coords, False{}, DirE{}}
+    case ActStay{}:
+      Order{"STAY", coords, False{}, DirE{}}
 
 def orderToActionMatch(
   isMove: Bool,
@@ -391,6 +398,7 @@ def orderToActionMatch(
   isForage: Bool,
   isBuildWall: Bool,
   isBuildHive: Bool,
+  isStay: Bool,
   hasDir: Bool,
   dir: Direction
 ) -> Maybe<&2, Action>:
@@ -426,7 +434,11 @@ def orderToActionMatch(
                     case True{}:
                       Some{ActBuildHive{}}
                     case False{}:
-                      None{}
+                      match isStay:
+                        case True{}:
+                          Some{ActStay{}}
+                        case False{}:
+                          None{}
 
 def orderToAction(o: Order) -> Maybe<&2, Action>:
   match o:
@@ -437,6 +449,7 @@ def orderToAction(o: Order) -> Maybe<&2, Action>:
         String.eq(kind, "FORAGE"),
         String.eq(kind, "BUILD_WALL"),
         String.eq(kind, "BUILD_HIVE"),
+        String.eq(kind, "STAY"),
         hasDir,
         dir)
 
@@ -449,11 +462,13 @@ def isValidOrder(o: Order) -> Bool:
       isWall : Bool = Bool.and(String.eq(kind, "BUILD_WALL"), hasDir)
       isForage : Bool = String.eq(kind, "FORAGE")
       isHive : Bool = String.eq(kind, "BUILD_HIVE")
+      isStay : Bool = String.eq(kind, "STAY")
       Bool.or(isMove,
         Bool.or(isAttack,
           Bool.or(isSpawn,
             Bool.or(isWall,
-              Bool.or(isForage, isHive)))))
+              Bool.or(isForage,
+                Bool.or(isHive, isStay))))))
 
 def maxOrdersFor(numBees: Nat, numHives: Nat) -> Nat:
   Nat.add(Nat.mul(2n, Nat.add(numBees, numHives)), 16n)
@@ -644,17 +659,17 @@ def canBuildHive(
 ) -> Bool:
   Bool.and(canAfford,
     Bool.and(Bool.not(hasFlower),
-      Bool.and(Nat.is_lt(List.length(&2, HiveInfo, hives), 2n),
-        Bool.and(isEmptyTerrainCell(lookupCell(m, coordStr)),
-          Bool.and(allHivesFar(hives, c, 8n),
-            hasAdjacentFlowerField(m, c))))))
+      Bool.and(Nat.is_lt(List.length(&2, HiveInfo, hives), 6n),
+        Bool.and(allHivesFar(hives, c, 2n),
+          hasAdjacentFlowerField(m, c)))))
 
-# Produces the 20-element boolean action mask:
+# Produces the 21-element boolean action mask:
 #   0..5   : MOVE E, NE, NW, W, SW, SE
 #   6..11  : ATTACK E, NE, NW, W, SW, SE
 #   12     : FORAGE (gather flower OR deliver to adjacent friendly hive)
 #   13..18 : BUILD_WALL E, NE, NW, W, SW, SE (walkable neighbor & myResources >= wallCost)
-#   19     : BUILD_HIVE (affordable, empty terrain, no flower, >=8 from hives, <2 hives, adj field)
+#   19     : BUILD_HIVE (affordable, no flower, >=2 from hives, <6 hives, adj field)
+#   20     : STAY (no-op / guard current hex, always legal)
 def legalActions(state: FullGameState, +bee: BeeInfo) -> List<&2, Bool>:
   match state:
     case FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, +myPlayer, +myResources, +hexMap, cells, myBees, +myHives}:
@@ -681,4 +696,4 @@ def legalActions(state: FullGameState, +bee: BeeInfo) -> List<&2, Bool>:
           wSW : Bool = Bool.and(canWall, mSW)
           wSE : Bool = Bool.and(canWall, mSE)
           bh : Bool = canBuildHive(U32.is_ge(myResources, hiveCost), hasFlower, hexMap, c, coordStr, myHives)
-          [mE, mNE, mNW, mW, mSW, mSE, aE, aNE, aNW, aW, aSW, aSE, fg, wE, wNE, wNW, wW, wSW, wSE, bh]
+          [mE, mNE, mNW, mW, mSW, mSE, aE, aNE, aNW, aW, aSW, aSE, fg, wE, wNE, wNW, wW, wSW, wSE, bh, True{}]

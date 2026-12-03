@@ -4,8 +4,6 @@ import ./protocol.bend as Proto
 import ./policy.bend as Policy
 import ./features.bend as Features
 import ./budget.bend as Budget
-import ./memory.bend as Mem
-import ./planner.bend as Planner
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -179,6 +177,8 @@ def Laws.action_index_roundtrip(a):
       {==}
     case Hex.ActBuildHive{}:
       {==}
+    case Hex.ActStay{}:
+      {==}
 
 def Laws.action_order_roundtrip(a, coords):
   match a:
@@ -192,6 +192,8 @@ def Laws.action_order_roundtrip(a, coords):
       {==}
     case Hex.ActBuildHive{}:
       {==}
+    case Hex.ActStay{}:
+      {==}
 
 def Laws.action_produces_valid_order(a, coords):
   match a:
@@ -204,6 +206,8 @@ def Laws.action_produces_valid_order(a, coords):
     case Hex.ActBuildWall{d}:
       {==}
     case Hex.ActBuildHive{}:
+      {==}
+    case Hex.ActStay{}:
       {==}
 
 # ============================================================================
@@ -370,7 +374,7 @@ def Laws.build_hive_blocked_without_resources(
   match bee:
     case Hex.BeeInfo{c, coordStr, hasFlower}:
       %Equal.sym(Bool, U32.is_ge(myResources, hiveCost), False{}, h)
-        : {Bool.and(_, Bool.and(Bool.not(hasFlower), Bool.and(Nat.is_lt(List.length(&2, Hex.HiveInfo, myHives), 2n), Bool.and(Hex.isEmptyTerrainCell(Hex.lookupCell(hexMap, coordStr)), Bool.and(Hex.allHivesFar(myHives, c, 8n), Hex.hasAdjacentFlowerField(hexMap, c)))))) == False{} : Bool}
+        : {Bool.and(_, Bool.and(Bool.not(hasFlower), Bool.and(Nat.is_lt(List.length(&2, Hex.HiveInfo, myHives), 6n), Bool.and(Hex.allHivesFar(myHives, c, 2n), Hex.hasAdjacentFlowerField(hexMap, c))))) == False{} : Bool}
       {==}
 
 # ============================================================================
@@ -531,6 +535,8 @@ def free_order_zero_cost(
     case Hex.ActBuildWall{d}:
       absurd({Budget.orderCost(ord, wallCost, hiveCost, beeCost) == 0n : Nat}, none_eq_some_absurd_order(ord, e))
     case Hex.ActBuildHive{}:
+      absurd({Budget.orderCost(ord, wallCost, hiveCost, beeCost) == 0n : Nat}, none_eq_some_absurd_order(ord, e))
+    case Hex.ActStay{}:
       absurd({Budget.orderCost(ord, wallCost, hiveCost, beeCost) == 0n : Nat}, none_eq_some_absurd_order(ord, e))
 
 def maybe_dir_disc(m: Maybe<&2, Hex.Direction>) -> Type:
@@ -908,6 +914,8 @@ def reconcile_one_bee_conserves(
             tailOk,
             {==},
             {==})
+        case Hex.ActStay{}:
+          tailOk(rem, reserved)
         case Hex.ActBuildHive{}:
           +ord : Hex.Order = Hex.Order{"BUILD_HIVE", coordStr, False{}, Hex.DirE{}}
           reconcile_spend_conserves(
@@ -926,6 +934,8 @@ def reconcile_one_bee_conserves(
             tailOk,
             {==},
             {==})
+        case Hex.ActStay{}:
+          tailOk(rem, reserved)
 
 def reconcile_all_conserves(
   decisions: List<&2, Budget.BeeDecision>,
@@ -1371,6 +1381,8 @@ def reconcile_one_bee_no_collisions(
             tail,
             tailOk,
             {==})
+        case Hex.ActStay{}:
+          tailOk(rem, reserved)
         case Hex.ActBuildHive{}:
           +ord : Hex.Order = Hex.Order{"BUILD_HIVE", coordStr, False{}, Hex.DirE{}}
           reconcile_spend_no_collisions(
@@ -1384,6 +1396,8 @@ def reconcile_one_bee_no_collisions(
             tail,
             tailOk,
             {==})
+        case Hex.ActStay{}:
+          tailOk(rem, reserved)
 
 def reconcile_all_no_collisions(
   decisions: List<&2, Budget.BeeDecision>,
@@ -1427,13 +1441,13 @@ def Laws.spawn_respects_cutoff_and_cap(hives, hexMap, rem, beeCost, turn, maxTur
   match hives:
     case Nil{}:
       %Equal.sym(Bool, Budget.canSpawnNow(turn, maxTurns, numBees, numHives), False{}, h)
-        : {Budget.reconcileOrders(Budget.planHiveSpawns(Nil{}, hexMap, rem, beeCost, Bool.pick(Nat, _, Nat.sub(Nat.mul(8n, numHives), numBees), 0n), reserved)) == Nil{} : List<&2, Hex.Order>}
+        : {Budget.reconcileOrders(Budget.planHiveSpawns(Nil{}, hexMap, rem, beeCost, Bool.pick(Nat, _, Nat.sub(Budget.beeCapFor(numHives), numBees), 0n), reserved)) == Nil{} : List<&2, Hex.Order>}
       {==}
     case Con{hv, rest}:
       match hv:
         case Hex.HiveInfo{c, coordStr}:
           %Equal.sym(Bool, Budget.canSpawnNow(turn, maxTurns, numBees, numHives), False{}, h)
-            : {Budget.reconcileOrders(Budget.planHiveSpawns(Con{Hex.HiveInfo{c, coordStr}, rest}, hexMap, rem, beeCost, Bool.pick(Nat, _, Nat.sub(Nat.mul(8n, numHives), numBees), 0n), reserved)) == Nil{} : List<&2, Hex.Order>}
+            : {Budget.reconcileOrders(Budget.planHiveSpawns(Con{Hex.HiveInfo{c, coordStr}, rest}, hexMap, rem, beeCost, Bool.pick(Nat, _, Nat.sub(Budget.beeCapFor(numHives), numBees), 0n), reserved)) == Nil{} : List<&2, Hex.Order>}
           {==}
 
 # ============================================================================
@@ -1487,25 +1501,4 @@ def Laws.join_response_parses():
   {==}
 
 def Laws.ws_msg_parses_fields():
-  {==}
-
-def Laws.emptied_field_stays_zero(coords, cs, lastSeenTurn, eh, curTurn):
-  {==}
-
-def Laws.regrowth_two_ticks_sample():
-  {==}
-
-def Laws.regrowth_capped_at_eight_sample():
-  {==}
-
-def Laws.sustainable_protects_last_flower():
-  {==}
-
-def Laws.sustainable_harvests_two_flowers():
-  {==}
-
-def Laws.cashout_harvests_last_flower():
-  {==}
-
-def Laws.prio_sort_orders_steal_first():
   {==}

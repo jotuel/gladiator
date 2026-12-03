@@ -19,13 +19,22 @@ type ReconcileResult is Data:
   ReconcileResult{remBudget: Nat, orders: List<&2, Hex.Order>}
 
 # Masks out spending actions (indices 13..19: BUILD_WALL & BUILD_HIVE)
-# while preserving indices 0..12 (MOVE, ATTACK, FORAGE).
+# while preserving indices 0..12 (MOVE, ATTACK, FORAGE) and 20 (STAY).
+def noSpendMaskBlock(mask: List<&2, Bool>, block: Nat) -> List<&2, Bool>:
+  match mask block:
+    case Nil{} _:
+      Nil{}
+    case xs 0n:
+      xs
+    case Con{b, rest} 1n+p:
+      Con{False{}, noSpendMaskBlock(rest, p)}
+
 def noSpendMaskGo(mask: List<&2, Bool>, keep: Nat) -> List<&2, Bool>:
   match mask keep:
     case Nil{} _:
       Nil{}
-    case Con{b, rest} 0n:
-      Con{False{}, noSpendMaskGo(rest, 0n)}
+    case xs 0n:
+      noSpendMaskBlock(xs, 7n)
     case Con{b, rest} 1n+p:
       Con{b, noSpendMaskGo(rest, p)}
 
@@ -115,6 +124,8 @@ def freeOrderOfAction(coordStr: String, ma: Maybe<&2, Hex.Action>) -> Maybe<&2, 
         case Hex.ActBuildWall{d}:
           None{}
         case Hex.ActBuildHive{}:
+          None{}
+        case Hex.ActStay{}:
           None{}
 
 # ============================================================================
@@ -206,16 +217,20 @@ def emitFreeWithReserve(
 # Hive Spawning (with Bee Cap, Late-Game Cutoff, and Target Reservation)
 # ============================================================================
 
-def canSpawnNow(turn: U32, +maxTurns: U32, numBees: Nat, numHives: Nat) -> Bool:
-  lateGame : Bool = Bool.and(U32.is_gt(maxTurns, 0), U32.is_ge(U32.add(turn, 150), maxTurns))
-  atCap : Bool = Nat.is_ge(numBees, Nat.mul(8n, numHives))
+def beeCapFor(numHives: Nat) -> Nat:
+  +raw : Nat = Nat.add(Nat.mul(4n, numHives), 4n)
+  Bool.pick(Nat, Nat.is_le(raw, 18n), raw, 18n)
+
+def canSpawnNow(turn: U32, +maxTurns: U32, +numBees: Nat, +numHives: Nat) -> Bool:
+  lateGame : Bool = Bool.and(U32.is_gt(maxTurns, 0), U32.is_ge(U32.add(turn, 220), maxTurns))
+  atCap : Bool = Nat.is_ge(numBees, beeCapFor(numHives))
   Bool.not(Bool.or(lateGame, atCap))
 
 def spawnSlotsFor(turn: U32, maxTurns: U32, +numBees: Nat, +numHives: Nat) -> Nat:
   Bool.pick(
     Nat,
     canSpawnNow(turn, maxTurns, numBees, numHives),
-    Nat.sub(Nat.mul(8n, numHives), numBees),
+    Nat.sub(beeCapFor(numHives), numBees),
     0n)
 
 def pickSpawnDir(
@@ -399,6 +414,8 @@ def reconcileOneBee(
             rem,
             reserved,
             tail)
+        case Hex.ActStay{}:
+          tail(rem, reserved)
 
 def reconcileAll(
   decisions: List<&2, BeeDecision>,
