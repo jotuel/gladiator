@@ -224,9 +224,9 @@ def false_eq_true_absurd(e: {False{} == True{} : Bool}) -> Empty:
 
 def pick_better_gt_respects(
   gt: Bool,
-  score: Policy.I32,
+  score: F32,
   tIdx: Nat,
-  tScore: Policy.I32,
+  tScore: F32,
   mrest: List<&2, Bool>,
   ih: {Policy.maskAt(mrest, tIdx) == True{} : Bool}
 ) -> {Policy.choiceRespectsMask(Con{True{}, mrest}, Policy.bestChoiceIdx(Some{Policy.pickBetterGt(gt, score, tIdx, tScore)})) == True{} : Bool}:
@@ -237,7 +237,7 @@ def pick_better_gt_respects(
       {==}
 
 def pick_better_respects(
-  +score: Policy.I32,
+  +score: F32,
   tailRes: Maybe<&2, Policy.BestChoice>,
   +mrest: List<&2, Bool>,
   ih: {Policy.choiceRespectsMask(mrest, Policy.bestChoiceIdx(tailRes)) == True{} : Bool}
@@ -246,7 +246,7 @@ def pick_better_respects(
     case None{}:
       {==}
     case Some{Policy.BestChoice{+tIdx, +tScore}}:
-      pick_better_gt_respects(Policy.i32Gt(tScore, score), score, tIdx, tScore, mrest, ih)
+      pick_better_gt_respects(Policy.f32Better(tScore, score), score, tIdx, tScore, mrest, ih)
 
 def shift_best_respects(
   tailRes: Maybe<&2, Policy.BestChoice>,
@@ -281,9 +281,9 @@ def Laws.masked_argmax_respects_mask(logits, mask):
 
 def pick_better_gt_legal_some(
   gt: Bool,
-  score: Policy.I32,
+  score: F32,
   tIdx: Nat,
-  tScore: Policy.I32,
+  tScore: F32,
   mrest: List<&2, Bool>,
   ih: {Policy.maskAt(mrest, tIdx) == True{} : Bool}
 ) -> {Policy.choiceIsLegalSome(Con{True{}, mrest}, Policy.bestChoiceIdx(Some{Policy.pickBetterGt(gt, score, tIdx, tScore)})) == True{} : Bool}:
@@ -294,7 +294,7 @@ def pick_better_gt_legal_some(
       {==}
 
 def pick_better_legal_some(
-  +score: Policy.I32,
+  +score: F32,
   tailRes: Maybe<&2, Policy.BestChoice>,
   +mrest: List<&2, Bool>,
   ih: {Policy.choiceRespectsMask(mrest, Policy.bestChoiceIdx(tailRes)) == True{} : Bool}
@@ -303,7 +303,7 @@ def pick_better_legal_some(
     case None{}:
       {==}
     case Some{Policy.BestChoice{+tIdx, +tScore}}:
-      pick_better_gt_legal_some(Policy.i32Gt(tScore, score), score, tIdx, tScore, mrest, ih)
+      pick_better_gt_legal_some(Policy.f32Better(tScore, score), score, tIdx, tScore, mrest, ih)
 
 def shift_best_legal_some(
   tailRes: Maybe<&2, Policy.BestChoice>,

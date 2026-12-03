@@ -54,14 +54,14 @@ law action_produces_valid_order:
 
 # maskedArgmax NEVER selects a masked-out action (soundness).
 law masked_argmax_respects_mask:
-  for logits: List<&2, Policy.I32>
+  for logits: List<&2, F32>
   for mask: List<&2, Bool>
   {Policy.choiceRespectsMask(mask, Policy.maskedArgmax(logits, mask)) == True{} : Bool}
 
 # Whenever at least one paired action is legal, maskedArgmax returns Some{i}
-# with mask[i] == True{} (completeness + soundness).
+# with mask[i] == True{} (completeness + soundness, NaN-safe).
 law masked_argmax_selects_legal_when_available:
-  for logits: List<&2, Policy.I32>
+  for logits: List<&2, F32>
   for mask: List<&2, Bool>
   for h: {Policy.hasLegalPair(logits, mask) == True{} : Bool}
   {Policy.choiceIsLegalSome(mask, Policy.maskedArgmax(logits, mask)) == True{} : Bool}

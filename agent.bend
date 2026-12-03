@@ -12,7 +12,10 @@ import bend-kit-dns@0.8.1.0/dns.bend as Dns
 import bend-kit-websocket@0.5.0.0/websocket.bend as WS
 
 type LoopState is Type:
-  LoopState{conn: WS.Conn, lastPlayed: Maybe<&2, U32>, done: Bool}
+  LoopState{conn: WS.Conn, lastPlayed: Maybe<&2, U32>, net: Policy.Network, done: Bool}
+
+type BeePrep is Data:
+  BeePrep{coordStr: String, feats: List<&2, Policy.I32>, mask: List<&2, Bool>}
 
 # ============================================================================
 # Configuration (CLI args or environment variables)
@@ -159,57 +162,118 @@ def actionsFromIndices(idxs: List<&2, Nat>) -> List<&2, Hex.Action>:
     case Con{idx, rest}:
       consMaybeAction(Hex.actionOfIndex(idx), actionsFromIndices(rest))
 
-def decideBeePure(+state: Hex.FullGameState, +bee: Hex.BeeInfo, net: Policy.Network) -> Budget.BeeDecision:
+def prepBeePure(+state: Hex.FullGameState, +bee: Hex.BeeInfo) -> BeePrep:
   match bee:
     case Hex.BeeInfo{coords, coordStr, hasFlower}:
       feats : List<&2, Policy.I32> = Features.extract(state, bee)
-      +mask : List<&2, Bool> = Hex.legalActions(state, bee)
-      +logits : List<&2, Policy.I32> = Policy.forward(feats, net)
-      primary : Maybe<&2, Hex.Action> = actionFromChoice(Policy.maskedArgmax(logits, mask))
-      fallbacks : List<&2, Hex.Action> = actionsFromIndices(Policy.rankedMaskedActions(logits, Budget.noSpendMask(mask)))
-      Budget.BeeDecision{coordStr, primary, fallbacks}
+      mask : List<&2, Bool> = Hex.legalActions(state, bee)
+      BeePrep{coordStr, feats, mask}
 
-def decideBee(state: Hex.FullGameState, bee: Hex.BeeInfo, net: Policy.Network) -> IO(Budget.BeeDecision):
-  IO.pure(Budget.BeeDecision, decideBeePure(state, bee, net))
+def prepBee(state: Hex.FullGameState, bee: Hex.BeeInfo) -> IO(BeePrep):
+  IO.pure(BeePrep, prepBeePure(state, bee))
 
 def forkBees(
   bees: List<&2, Hex.BeeInfo>,
-  +state: Hex.FullGameState,
-  +net: Policy.Network
-) -> IO(List<&1, Chan(Budget.BeeDecision)>):
+  +state: Hex.FullGameState
+) -> IO(List<&1, Chan(BeePrep)>):
   match bees:
     case Nil{}:
-      IO.pure(List<&1, Chan(Budget.BeeDecision)>, Nil{})
+      IO.pure(List<&1, Chan(BeePrep)>, Nil{})
     case Con{bee, rest}:
-      do IO<List<&1, Chan(Budget.BeeDecision)>>:
-        ch : Chan(Budget.BeeDecision) <- IO.fork(Budget.BeeDecision, decideBee(state, bee, net))
-        chs : List<&1, Chan(Budget.BeeDecision)> <- forkBees(rest, state, net)
-        return (Con{ch, chs} : List<&1, Chan(Budget.BeeDecision)>)
+      do IO<List<&1, Chan(BeePrep)>>:
+        ch : Chan(BeePrep) <- IO.fork(BeePrep, prepBee(state, bee))
+        chs : List<&1, Chan(BeePrep)> <- forkBees(rest, state)
+        return (Con{ch, chs} : List<&1, Chan(BeePrep)>)
 
-def joinBees(chans: List<&1, Chan(Budget.BeeDecision)>) -> IO(List<&2, Budget.BeeDecision>):
+def joinBees(chans: List<&1, Chan(BeePrep)>) -> IO(List<&2, BeePrep>):
   match chans:
     case Nil{}:
-      IO.pure(List<&2, Budget.BeeDecision>, Nil{})
+      IO.pure(List<&2, BeePrep>, Nil{})
     case Con{ch, rest}:
-      do IO<List<&2, Budget.BeeDecision>>:
-        dec : Budget.BeeDecision <- IO.join(Budget.BeeDecision, ch)
-        decs : List<&2, Budget.BeeDecision> <- joinBees(rest)
-        return (Con{dec, decs} : List<&2, Budget.BeeDecision>)
+      do IO<List<&2, BeePrep>>:
+        prep : BeePrep <- IO.join(BeePrep, ch)
+        preps : List<&2, BeePrep> <- joinBees(rest)
+        return (Con{prep, preps} : List<&2, BeePrep>)
 
-def think(+state: Hex.FullGameState, net: Policy.Network) -> IO(List<&2, Hex.Order>):
+def revDecisions(xs: List<&2, Budget.BeeDecision>, acc: List<&2, Budget.BeeDecision>) -> List<&2, Budget.BeeDecision>:
+  match xs:
+    case Nil{}:
+      acc
+    case Con{h, t}:
+      revDecisions(t, Con{h, acc})
+
+def finishBeeDecision(
+  coordStr: String,
+  +mask: List<&2, Bool>,
+  res: Policy.Network & List<&2, F32>
+) -> Policy.Network & Budget.BeeDecision:
+  (net2, +logits) = res
+  primary : Maybe<&2, Hex.Action> = actionFromChoice(Policy.maskedArgmax(logits, mask))
+  fallbacks : List<&2, Hex.Action> = actionsFromIndices(Policy.rankedMaskedActions(logits, Budget.noSpendMask(mask)))
+  (net2, Budget.BeeDecision{coordStr, primary, fallbacks})
+
+def decidePrepsLoop(
+  preps: List<&2, BeePrep>,
+  prev: Policy.Network & Budget.BeeDecision,
+  acc: List<&2, Budget.BeeDecision>
+) -> Policy.Network & List<&2, Budget.BeeDecision>:
+  match preps:
+    case Nil{}:
+      (net, dec) = prev
+      (net, revDecisions(Con{dec, acc}, Nil{}))
+    case Con{BeePrep{coordStr, feats, mask}, rest}:
+      (net, dec) = prev
+      decidePrepsLoop(rest, finishBeeDecision(coordStr, mask, Policy.forward(feats, net)), Con{dec, acc})
+
+def decidePreps(preps: List<&2, BeePrep>, net: Policy.Network) -> Policy.Network & List<&2, Budget.BeeDecision>:
+  match preps:
+    case Nil{}:
+      (net, Nil{})
+    case Con{BeePrep{coordStr, feats, mask}, rest}:
+      decidePrepsLoop(rest, finishBeeDecision(coordStr, mask, Policy.forward(feats, net)), Nil{})
+
+def reconcileThinkResult(
+  res: Policy.Network & List<&2, Budget.BeeDecision>,
+  myHives: List<&2, Hex.HiveInfo>,
+  hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
+  myResources: U32,
+  wallCost: U32,
+  hiveCost: U32,
+  beeCost: U32,
+  turn: U32,
+  maxTurns: U32,
+  numBees: Nat,
+  numHives: Nat
+) -> Policy.Network & List<&2, Hex.Order>:
+  (net2, decisions) = res
+  orders : List<&2, Hex.Order> = Budget.reconcileBudgets(
+    decisions,
+    myHives,
+    hexMap,
+    U32.to_nat(myResources),
+    U32.to_nat(wallCost),
+    U32.to_nat(hiveCost),
+    U32.to_nat(beeCost),
+    turn,
+    maxTurns,
+    numBees,
+    numHives)
+  (net2, orders)
+
+def think(+state: Hex.FullGameState, net: Policy.Network) -> IO(Policy.Network & List<&2, Hex.Order>):
   match state:
     case Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, myPlayer, myResources, hexMap, cells, +myBees, +myHives}:
-      do IO<List<&2, Hex.Order>>:
-        chans : List<&1, Chan(Budget.BeeDecision)> <- forkBees(myBees, state, net)
-        decisions : List<&2, Budget.BeeDecision> <- joinBees(chans)
-        return Budget.reconcileBudgets(
-          decisions,
+      do IO<Policy.Network & List<&2, Hex.Order>>:
+        chans : List<&1, Chan(BeePrep)> <- forkBees(myBees, state)
+        preps : List<&2, BeePrep> <- joinBees(chans)
+        return reconcileThinkResult(
+          decidePreps(preps, net),
           myHives,
           hexMap,
-          U32.to_nat(myResources),
-          U32.to_nat(wallCost),
-          U32.to_nat(hiveCost),
-          U32.to_nat(beeCost),
+          myResources,
+          wallCost,
+          hiveCost,
+          beeCost,
           turn,
           maxTurns,
           List.length(&2, Hex.BeeInfo, myBees),
@@ -219,27 +283,44 @@ def think(+state: Hex.FullGameState, net: Policy.Network) -> IO(List<&2, Hex.Ord
 # Turn Execution & WebSocket Loop
 # ============================================================================
 
-def sendTurnOrders(+st: Hex.FullGameState, net: Policy.Network, host: String, gameId: String, token: String) -> IO(U32):
+def postTurnOrders(
+  res: Policy.Network & List<&2, Hex.Order>,
+  +turn: U32,
+  numBees: Nat,
+  numHives: Nat,
+  host: String,
+  gameId: String,
+  token: String
+) -> IO(Policy.Network & U32):
+  (net2, orders) = res
+  do IO<Policy.Network & U32>:
+    oUrl : String = "http://" ++ host ++ "/orders?id=" ++ Proto.urlEncode(gameId) ++ "&token=" ++ Proto.urlEncode(token) ++ "&turn=" ++ U32.show(turn)
+    postRes : String <- httpPostJson(oUrl, Proto.cappedOrdersJson(orders, numBees, numHives))
+    return (net2, turn)
+
+def sendTurnOrders(+st: Hex.FullGameState, net: Policy.Network, host: String, gameId: String, token: String) -> IO(Policy.Network & U32):
   match st:
     case Hex.FullGameState{+turn, maxTurns, beeCost, hiveCost, wallCost, myPlayer, myResources, hexMap, cells, myBees, myHives}:
-      do IO<U32>:
-        orders : List<&2, Hex.Order> <- think(st, net)
+      do IO<Policy.Network & U32>:
+        res : Policy.Network & List<&2, Hex.Order> <- think(st, net)
         numBees : Nat = List.length(&2, Hex.BeeInfo, myBees)
         numHives : Nat = List.length(&2, Hex.HiveInfo, myHives)
-        oUrl : String = "http://" ++ host ++ "/orders?id=" ++ Proto.urlEncode(gameId) ++ "&token=" ++ Proto.urlEncode(token) ++ "&turn=" ++ U32.show(turn)
-        res : String <- httpPostJson(oUrl, Proto.cappedOrdersJson(orders, numBees, numHives))
-        return turn
+        postTurnOrders(res, turn, numBees, numHives, host, gameId, token)
 
-def playTurn(cfg: Proto.Config, join: Proto.JoinInfo, net: Policy.Network) -> IO(U32):
+def playTurn(cfg: Proto.Config, join: Proto.JoinInfo, net: Policy.Network) -> IO(Policy.Network & U32):
   match cfg:
     case Proto.Config{+host, hostname, port, +gameId, name}:
       match join:
         case Proto.JoinInfo{+player, +token}:
-          do IO<U32>:
+          do IO<Policy.Network & U32>:
             gUrl : String = "http://" ++ host ++ "/game?id=" ++ Proto.urlEncode(gameId) ++ "&token=" ++ Proto.urlEncode(token)
             body : String <- httpGet(gUrl)
             st : Hex.FullGameState = Proto.parseFullGameStateJson(body, player)
             sendTurnOrders(st, net, host, gameId, token)
+
+def finishPlayedTurn(c: WS.Conn, res: Policy.Network & U32) -> LoopState:
+  (net2, played) = res
+  LoopState{c, Some{played}, net2, False{}}
 
 def maybePlayTurn(
   go: Bool,
@@ -254,10 +335,10 @@ def maybePlayTurn(
     case True{}:
       do IO<LoopState>:
         IO.print("Starting turn " ++ U32.show(turn))
-        played : U32 <- playTurn(cfg, join, net)
-        return LoopState{c, Some{played}, False{}}
+        res : Policy.Network & U32 <- playTurn(cfg, join, net)
+        return finishPlayedTurn(c, res)
     case False{}:
-      IO.pure(LoopState, LoopState{c, lastPlayed, False{}})
+      IO.pure(LoopState, LoopState{c, lastPlayed, net, False{}})
 
 def handleWsTurn(
   t: Maybe<&2, U32>,
@@ -269,7 +350,7 @@ def handleWsTurn(
 ) -> IO(LoopState):
   match t:
     case None{}:
-      IO.pure(LoopState, LoopState{c, lastPlayed, False{}})
+      IO.pure(LoopState, LoopState{c, lastPlayed, net, False{}})
     case Some{+turn}:
       maybePlayTurn(Proto.shouldPlay(turn, lastPlayed), turn, cfg, join, net, c, lastPlayed)
 
@@ -287,7 +368,7 @@ def handleWsMsg(
         case True{}:
           do IO<LoopState>:
             IO.print("Game over")
-            return LoopState{c, lastPlayed, True{}}
+            return LoopState{c, lastPlayed, net, True{}}
         case False{}:
           handleWsTurn(turn, cfg, join, net, c, lastPlayed)
 
@@ -304,11 +385,11 @@ def handleIncoming(
       text : String = Bytes.to_string(data)
       handleWsMsg(Proto.parseWsMsgJson(text), cfg, join, net, c, lastPlayed)
     case WS.Closed{code, reason}:
-      IO.pure(LoopState, LoopState{c, lastPlayed, True{}})
+      IO.pure(LoopState, LoopState{c, lastPlayed, net, True{}})
     case WS.Binary{data}:
-      IO.pure(LoopState, LoopState{c, lastPlayed, False{}})
+      IO.pure(LoopState, LoopState{c, lastPlayed, net, False{}})
     case WS.Pong{data}:
-      IO.pure(LoopState, LoopState{c, lastPlayed, False{}})
+      IO.pure(LoopState, LoopState{c, lastPlayed, net, False{}})
 
 def stepRecvResult(
   res: Result<&1, &1, U32 & String, WS.Incoming>,
@@ -338,7 +419,6 @@ def turnLoop(
   fuel: Nat,
   +cfg: Proto.Config,
   +join: Proto.JoinInfo,
-  +net: Policy.Network,
   +ms: U32,
   state: LoopState
 ) -> IO(Unit):
@@ -347,7 +427,7 @@ def turnLoop(
       IO.die(Unit, 1, "ws turn loop exhausted its fuel")
     case 1n+p:
       match state:
-        case LoopState{c, lastPlayed, done}:
+        case LoopState{c, lastPlayed, net, done}:
           match done:
             case True{}:
               IO.pure(Unit, Unit{})
@@ -355,7 +435,7 @@ def turnLoop(
               do IO<Unit>:
                 got : WS.Conn & Result<&1, &1, U32 & String, WS.Incoming> <- WS.recv(c, ms)
                 next : LoopState <- stepRecv(got, cfg, join, net, lastPlayed)
-                turnLoop(p, cfg, join, net, ms, next)
+                turnLoop(p, cfg, join, ms, next)
 
 def connectTurnLoop(
   got: Result<&1, &1, U32 & String, WS.Conn>,
@@ -367,7 +447,7 @@ def connectTurnLoop(
     case Fail{(code, msg)}:
       IO.die(Unit, 1, "ws connect failed (" ++ U32.show(code) ++ "): " ++ msg)
     case Done{conn}:
-      turnLoop(U32.to_nat(2048), cfg, join, net, 0, LoopState{conn, None{}, False{}})
+      turnLoop(U32.to_nat(2048), cfg, join, 0, LoopState{conn, None{}, net, False{}})
 
 def orElseWs(
   got: Result<&1, &1, U32 & String, WS.Conn>,
