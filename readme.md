@@ -2,8 +2,8 @@
 
 An end-to-end Hive Arena ML policy-network agent written in [Bend](https://bend-lang.com),
 featuring a formally verified hex, action & budget-reconciliation core, a compact 58-feature
-fixed-point (`Q10`) per-bee representation, offline training (behavior cloning + self-play
-REINFORCE), exported quantized weights, and parallel per-bee inference via `IO.fork` + `IO.join`.
+*bf16* per-bee representation, offline training (behavior cloning + self-play
+**REINFORCE**), exported quantized weights, and parallel per-bee inference via `IO.fork` + `IO.join`.
 
 > [!IMPORTANT]
 > Training recipe purposefully omitted as it is a competition.
@@ -15,7 +15,7 @@ REINFORCE), exported quantized weights, and parallel per-bee inference via `IO.f
   `legalActions` masking, and order capping.
 - `protocol.bend` — Arena JSON protocol (`/join`, `/game`, `/ws`, `/orders`), full game
   state parser (including `beeCost`, `hiveCost`, `wallCost`), and capped order array serialization.
-- `policy.bend` — bf16 arithmetic, 2-layer MLP
+- `policy.bend` — bf16 arithmetic using `f32array`, 2-layer MLP
   forward pass (`58 -> 96 -> 64 -> 21`), and proven `maskedArgmax`.
 - `features.bend` — 42-element per-bee feature extractor (4 self features, 6×5 immediate
   neighbor features, 3×2 direction hints to nearest flower field, friendly hive, and enemy bee,
