@@ -218,8 +218,8 @@ def emitFreeWithReserve(
 # ============================================================================
 
 def beeCapFor(numHives: Nat) -> Nat:
-  +raw : Nat = Nat.mul(5n, numHives)
-  Bool.pick(Nat, Nat.is_le(raw, 28n), raw, 28n)
+  +raw : Nat = Nat.add(1n, Nat.mul(4n, numHives))
+  Bool.pick(Nat, Nat.is_le(raw, 24n), raw, 24n)
 
 def canSpawnNow(turn: U32, +maxTurns: U32, +numBees: Nat, +numHives: Nat) -> Bool:
   lateGame : Bool = Bool.and(U32.is_gt(maxTurns, 0), U32.is_ge(U32.add(turn, 220), maxTurns))

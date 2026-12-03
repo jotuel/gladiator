@@ -262,7 +262,8 @@ type TurnMaps is Data:
   TurnMaps{
     distHive: Map<&2, U32>,
     distField: Map<&2, U32>,
-    distHiveSite: Map<&2, U32>
+    distHiveSite: Map<&2, U32>,
+    distEnemy: Map<&2, U32>
   }
 
 def lookupDistUnwrap(pair: Map<&2, U32> & U32) -> U32:
@@ -410,7 +411,8 @@ def seedDistsGo(
     case Con{c, rest}:
       seedDistsGo(rest, Map.set(&2, U32, dists, Hex.coordsShow(c), 0))
 
-def runMultiBfs(
+def runMultiBfsDepth(
+  fuel: Nat,
   +srcs: List<&2, Hex.Coords>,
   hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   memCells: Map<&2, Maybe<&2, MemCell>>,
@@ -418,7 +420,48 @@ def runMultiBfs(
   myPlayer: U32
 ) -> Map<&2, U32>:
   d0 : Map<&2, U32> = seedDistsGo(srcs, Map.new(&2, U32))
-  multiBfsRun(22n, srcs, 0, hexMap, memCells, blockEnemy, myPlayer, d0)
+  multiBfsRun(fuel, srcs, 0, hexMap, memCells, blockEnemy, myPlayer, d0)
+
+def runMultiBfs(
+  srcs: List<&2, Hex.Coords>,
+  hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
+  memCells: Map<&2, Maybe<&2, MemCell>>,
+  blockEnemy: Bool,
+  myPlayer: U32
+) -> Map<&2, U32>:
+  runMultiBfsDepth(22n, srcs, hexMap, memCells, blockEnemy, myPlayer)
+
+def isEnemyBeeEnt(entKind: Hex.EntityKind, entPlayer: U32, myPlayer: U32) -> Bool:
+  match entKind:
+    case Hex.EntBee{}:
+      Bool.not(U32.is_eq(entPlayer, myPlayer))
+    case _:
+      False{}
+
+def enemyBeeSrcsGo(
+  cells: List<&2, Hex.HexCell>,
+  +myPlayer: U32,
+  +carryingOnly: Bool,
+  +acc: List<&2, Hex.Coords>
+) -> List<&2, Hex.Coords>:
+  match cells:
+    case Nil{}:
+      acc
+    case Con{Hex.HexCell{c, cs, terrain, flowers, entKind, entPlayer, hasFlower}, rest}:
+      isEB : Bool = isEnemyBeeEnt(entKind, entPlayer, myPlayer)
+      ok : Bool = Bool.and(isEB, Bool.or(Bool.not(carryingOnly), hasFlower))
+      acc2 : List<&2, Hex.Coords> = Bool.pick(List<&2, Hex.Coords>, ok, Con{c, acc}, acc)
+      enemyBeeSrcsGo(rest, myPlayer, carryingOnly, acc2)
+
+def pickEnemySrcs(
+  carrySrcs: List<&2, Hex.Coords>,
+  allSrcs: List<&2, Hex.Coords>
+) -> List<&2, Hex.Coords>:
+  match carrySrcs:
+    case Con{h, t}:
+      Con{h, t}
+    case Nil{}:
+      allSrcs
 
 # ============================================================================
 # Source Builders for the 3 Turn-Level Multi-Source BFS Maps
@@ -547,7 +590,7 @@ def pickFieldSrcsWithExpand(
 
 def buildTurnMaps(state: Hex.FullGameState, mem: FieldMem) -> TurnMaps:
   match state mem:
-    case Hex.FullGameState{+turn, +maxTurns, beeCost, hiveCost, wallCost, +myPlayer, myResources, +hexMap, cells, myBees, +myHives} FieldMem{+memCells, +ws, fs}:
+    case Hex.FullGameState{+turn, +maxTurns, beeCost, hiveCost, wallCost, +myPlayer, myResources, +hexMap, +cells, myBees, +myHives} FieldMem{+memCells, +ws, fs}:
       hiveSrcs : List<&2, Hex.Coords> = hiveCoordsOf(myHives)
       dHive : Map<&2, U32> = runMultiBfs(hiveSrcs, hexMap, memCells, False{}, myPlayer)
       fSrcs0 : List<&2, Hex.Coords> = harvestableFieldSrcsGo(fs, hexMap, memCells, myPlayer, turn, maxTurns, Nil{})
@@ -555,7 +598,11 @@ def buildTurnMaps(state: Hex.FullGameState, mem: FieldMem) -> TurnMaps:
       hSiteSrcs : List<&2, Hex.Coords> = hiveSiteSrcsGo(ws, memCells, myHives, turn, Nil{})
       dField : Map<&2, U32> = runMultiBfs(fSrcs, hexMap, memCells, True{}, myPlayer)
       dHiveSite : Map<&2, U32> = runMultiBfs(hSiteSrcs, hexMap, memCells, True{}, myPlayer)
-      TurnMaps{dHive, dField, dHiveSite}
+      eCarry : List<&2, Hex.Coords> = enemyBeeSrcsGo(cells, myPlayer, True{}, Nil{})
+      eAll : List<&2, Hex.Coords> = enemyBeeSrcsGo(cells, myPlayer, False{}, Nil{})
+      eSrcs : List<&2, Hex.Coords> = pickEnemySrcs(eCarry, eAll)
+      dEnemy : Map<&2, U32> = runMultiBfsDepth(12n, eSrcs, hexMap, memCells, False{}, myPlayer)
+      TurnMaps{dHive, dField, dHiveSite, dEnemy}
 
 # ============================================================================
 # Per-Bee 50-Feature Extraction (O(1) per Bee Using Shared TurnMaps!)
@@ -665,9 +712,42 @@ def countAdjUncoveredFieldsGo(
       ok : Bool = Bool.and(Hex.cellHasFlowers(Hex.lookupCell(hexMap, Hex.coordsShow(nb))), isFarFromHives(myHives, nb, 2n))
       countAdjUncoveredFieldsGo(rest, hexMap, myHives, c, Bool.pick(U32, ok, U32.add(acc, 1), acc))
 
+def isStepCloserEnemy(
+  walkable: Bool,
+  nbKey: String,
+  +curDist: U32,
+  dmap: Map<&2, U32>
+) -> Bool:
+  +nbDist : U32 = lookupDist(dmap, nbKey)
+  Bool.and(walkable, Bool.and(U32.is_lt(nbDist, 999), U32.is_lt(nbDist, curDist)))
+
+def enemyStepFeats(
+  +c: Hex.Coords,
+  +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
+  +dEnemy: Map<&2, U32>,
+  +curEnemyDist: U32,
+  tail: List<&2, Policy.I32>
+) -> List<&2, Policy.I32>:
+  +kSE : String = Hex.coordsShow(Hex.step(c, Hex.DirSE{}))
+  +kSW : String = Hex.coordsShow(Hex.step(c, Hex.DirSW{}))
+  +kW  : String = Hex.coordsShow(Hex.step(c, Hex.DirW{}))
+  +kNW : String = Hex.coordsShow(Hex.step(c, Hex.DirNW{}))
+  +kNE : String = Hex.coordsShow(Hex.step(c, Hex.DirNE{}))
+  +kE  : String = Hex.coordsShow(Hex.step(c, Hex.DirE{}))
+  sSE : Policy.I32 = boolToQ10(isStepCloserEnemy(Hex.isWalkableCell(Hex.lookupCell(hexMap, kSE)), kSE, curEnemyDist, dEnemy))
+  sSW : Policy.I32 = boolToQ10(isStepCloserEnemy(Hex.isWalkableCell(Hex.lookupCell(hexMap, kSW)), kSW, curEnemyDist, dEnemy))
+  sW  : Policy.I32 = boolToQ10(isStepCloserEnemy(Hex.isWalkableCell(Hex.lookupCell(hexMap, kW)),  kW,  curEnemyDist, dEnemy))
+  sNW : Policy.I32 = boolToQ10(isStepCloserEnemy(Hex.isWalkableCell(Hex.lookupCell(hexMap, kNW)), kNW, curEnemyDist, dEnemy))
+  sNE : Policy.I32 = boolToQ10(isStepCloserEnemy(Hex.isWalkableCell(Hex.lookupCell(hexMap, kNE)), kNE, curEnemyDist, dEnemy))
+  sE  : Policy.I32 = boolToQ10(isStepCloserEnemy(Hex.isWalkableCell(Hex.lookupCell(hexMap, kE)),  kE,  curEnemyDist, dEnemy))
+  Con{sE, Con{sNE, Con{sNW, Con{sW, Con{sSW, Con{sSE, tail}}}}}}
+
+def normDist16(d: U32) -> Policy.I32:
+  Policy.i32Pos(U32.min(U32.mul(U32.min(d, 16), 64), 1024))
+
 def extractWithMaps(state: Hex.FullGameState, tmaps: TurnMaps, bee: Hex.BeeInfo) -> List<&2, Policy.I32>:
   match state tmaps:
-    case Hex.FullGameState{+turn, +maxTurns, beeCost, hiveCost, wallCost, +myPlayer, +myResources, +hexMap, cells, myBees, +myHives} TurnMaps{+dHive, +dField, +dHiveSite}:
+    case Hex.FullGameState{+turn, +maxTurns, beeCost, hiveCost, wallCost, +myPlayer, +myResources, +hexMap, cells, myBees, +myHives} TurnMaps{+dHive, +dField, +dHiveSite, +dEnemy}:
       match bee:
         case Hex.BeeInfo{+c, +coordStr, hasFlower}:
           +curCell : Maybe<&2, Hex.HexCell> = Hex.lookupCell(hexMap, coordStr)
@@ -676,9 +756,14 @@ def extractWithMaps(state: Hex.FullGameState, tmaps: TurnMaps, bee: Hex.BeeInfo)
           +curHiveDist : U32 = lookupDist(dHive, coordStr)
           +curFieldDist : U32 = lookupDist(dField, coordStr)
           +curSiteDist : U32 = lookupDist(dHiveSite, coordStr)
+          +curEnemyDist : U32 = lookupDist(dEnemy, coordStr)
           +bestFieldDist : U32 = Bool.pick(U32, U32.is_zero(curFieldDist), 999, minWalkableDist(c, hexMap, dField))
           +bestSiteDist : U32 = Bool.pick(U32, U32.is_zero(curSiteDist), 999, minWalkableDist(c, hexMap, dHiveSite))
           +hDistClamped : U32 = U32.min(curHiveDist, 8)
+          eSteps : List<&2, Policy.I32> = enemyStepFeats(c, hexMap, dEnemy, curEnemyDist, Nil{})
+          f51 : Policy.I32 = normDist16(bestSiteDist)
+          f50 : Policy.I32 = normDist16(bestFieldDist)
+          tail50 : List<&2, Policy.I32> = Con{f50, Con{f51, eSteps}}
           f49 : Policy.I32 = Policy.i32Pos(U32.min(U32.mul(hDistClamped, 128), 1024))
           f48 : Policy.I32 = Policy.i32Pos(U32.min(U32.mul(U32.from_nat(List.length(&2, Hex.HiveInfo, myHives)), 170), 1024))
           f47 : Policy.I32 = Policy.i32Pos(U32.mul(countAdjUncoveredFieldsGo(allDirs(), hexMap, myHives, c, 0), 170))
@@ -687,7 +772,7 @@ def extractWithMaps(state: Hex.FullGameState, tmaps: TurnMaps, bee: Hex.BeeInfo)
           f44 : Policy.I32 = boolToQ10(isCashoutMode(turn, maxTurns))
           f43 : Policy.I32 = boolToQ10(U32.is_eq(curFl, 1))
           f42 : Policy.I32 = normFlowers(curFl)
-          extra : List<&2, Policy.I32> = Con{f42, Con{f43, Con{f44, Con{f45, Con{f46, Con{f47, Con{f48, Con{f49, Nil{}}}}}}}}}
+          extra : List<&2, Policy.I32> = Con{f42, Con{f43, Con{f44, Con{f45, Con{f46, Con{f47, Con{f48, Con{f49, tail50}}}}}}}}
           f40 : Policy.I32 = boolToQ10(U32.is_ge(myResources, wallCost))
           f41 : Policy.I32 = boolToQ10(U32.is_ge(myResources, hiveCost))
           afford : List<&2, Policy.I32> = Con{f40, Con{f41, extra}}
