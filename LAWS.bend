@@ -4,6 +4,8 @@ import ./protocol.bend as Proto
 import ./policy.bend as Policy
 import ./features.bend as Features
 import ./budget.bend as Budget
+import ./memory.bend as Mem
+import ./planner.bend as Planner
 
 # ============================================================================
 # 1. Hex Geometry Laws
@@ -300,3 +302,50 @@ law join_response_parses:
 
 law ws_msg_parses_fields:
   {Proto.parseWsMsgJson("{\"turn\":5,\"gameOver\":true}") == Proto.WsMsg{True{}, Some{5}} : Proto.WsMsg}
+
+# ============================================================================
+# 6. Persistent Memory, Regrowth Conservation & Planner Priority Laws
+# ============================================================================
+
+# An emptied flower field (lastFlowers == 0) never regrows.
+law emptied_field_stays_zero:
+  for coords: Hex.Coords
+  for cs: String
+  for lastSeenTurn: U32
+  for eh: Bool
+  for curTurn: U32
+  {Mem.estFlowersOfCell(Mem.MemCell{coords, cs, Hex.TerrainField{}, 0, lastSeenTurn, eh}, curTurn) == 0 : U32}
+
+# Regrowth estimation after 2 ticks (turn 0 -> turn 80) adds 2 flowers, capped at 8.
+law regrowth_two_ticks_sample:
+  {Mem.estFlowersOfCell(Mem.MemCell{Hex.Coords{Hex.Pos{0n}, Hex.Pos{0n}}, "0,0", Hex.TerrainField{}, 1, 0, False{}}, 80) == 3 : U32}
+
+law regrowth_capped_at_eight_sample:
+  {Mem.estFlowersOfCell(Mem.MemCell{Hex.Coords{Hex.Pos{0n}, Hex.Pos{0n}}, "0,0", Hex.TerrainField{}, 6, 0, False{}}, 400) == 8 : U32}
+
+# Before endgame cashout (turn 500 of 1000), a 1-flower field is protected (not harvestable),
+# while a 2-flower field is harvestable.
+law sustainable_protects_last_flower:
+  {Mem.isHarvestable(1, 500, 1000) == False{} : Bool}
+
+law sustainable_harvests_two_flowers:
+  {Mem.isHarvestable(2, 500, 1000) == True{} : Bool}
+
+# During endgame cashout (turn 960 of 1000), a 1-flower field becomes harvestable.
+law cashout_harvests_last_flower:
+  {Mem.isHarvestable(1, 960, 1000) == True{} : Bool}
+
+# Priority order sorting places steal ATTACK (prio 0) before deliver FORAGE (prio 1) before MOVE (prio 5).
+law prio_sort_orders_steal_first:
+  {Planner.stripPrios(
+    Planner.sortPrioOrders([
+      Planner.PrioOrder{5, Hex.Order{"MOVE", "1,1", True{}, Hex.DirE{}}},
+      Planner.PrioOrder{0, Hex.Order{"ATTACK", "2,2", True{}, Hex.DirW{}}},
+      Planner.PrioOrder{1, Hex.Order{"FORAGE", "3,3", False{}, Hex.DirE{}}}
+    ]))
+   == [
+     Hex.Order{"ATTACK", "2,2", True{}, Hex.DirW{}},
+     Hex.Order{"FORAGE", "3,3", False{}, Hex.DirE{}},
+     Hex.Order{"MOVE", "1,1", True{}, Hex.DirE{}}
+   ]
+   : List<&2, Hex.Order>}

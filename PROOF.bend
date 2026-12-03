@@ -4,6 +4,8 @@ import ./protocol.bend as Proto
 import ./policy.bend as Policy
 import ./features.bend as Features
 import ./budget.bend as Budget
+import ./memory.bend as Mem
+import ./planner.bend as Planner
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -1485,4 +1487,25 @@ def Laws.join_response_parses():
   {==}
 
 def Laws.ws_msg_parses_fields():
+  {==}
+
+def Laws.emptied_field_stays_zero(coords, cs, lastSeenTurn, eh, curTurn):
+  {==}
+
+def Laws.regrowth_two_ticks_sample():
+  {==}
+
+def Laws.regrowth_capped_at_eight_sample():
+  {==}
+
+def Laws.sustainable_protects_last_flower():
+  {==}
+
+def Laws.sustainable_harvests_two_flowers():
+  {==}
+
+def Laws.cashout_harvests_last_flower():
+  {==}
+
+def Laws.prio_sort_orders_steal_first():
   {==}
