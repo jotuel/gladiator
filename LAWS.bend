@@ -226,7 +226,7 @@ law golden_feature_vector:
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 512},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 768},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 256},

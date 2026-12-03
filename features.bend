@@ -83,7 +83,11 @@ def minKeepFlowers(turn: U32, maxTurns: U32) -> U32:
 def isHarvestableFlowers(flowers: U32, turn: U32, maxTurns: U32) -> Bool:
   U32.is_gt(flowers, minKeepFlowers(turn, maxTurns))
 
-def enemyFlagQ10(cell: Maybe<&2, Hex.HexCell>, myPlayer: U32) -> Policy.I32:
+def enemyFlagQ10(
+  cell: Maybe<&2, Hex.HexCell>,
+  myPlayer: U32,
+  nbHiveDist: U32
+) -> Policy.I32:
   match cell:
     case None{}:
       Policy.i32Zero()
@@ -94,6 +98,12 @@ def enemyFlagQ10(cell: Maybe<&2, Hex.HexCell>, myPlayer: U32) -> Policy.I32:
             Policy.I32,
             U32.is_ne(entPlayer, myPlayer),
             Bool.pick(Policy.I32, hasFlower, Policy.i32One(), Policy.i32Pos(512)),
+            Policy.i32Zero())
+        case Hex.EntWall{}:
+          Bool.pick(
+            Policy.I32,
+            U32.is_ne(entPlayer, myPlayer),
+            Bool.pick(Policy.I32, U32.is_le(nbHiveDist, 1), Policy.i32One(), Policy.i32Pos(768)),
             Policy.i32Zero())
         case _:
           Policy.i32Zero()
@@ -220,7 +230,18 @@ def isCellPassable(mcell: Maybe<&2, Hex.HexCell>, mmem: Maybe<&2, MemCell>) -> B
       match entKind:
         case Hex.EntHive{}:
           False{}
-        case Hex.EntWall{}:
+        case _:
+          Hex.isTerrainWalkable(terrain)
+    case None{}:
+      isMemPassable(mmem)
+
+def isCellPassableNoBee(mcell: Maybe<&2, Hex.HexCell>, mmem: Maybe<&2, MemCell>) -> Bool:
+  match mcell:
+    case Some{Hex.HexCell{c, cs, terrain, flowers, entKind, entPlayer, hasFlower}}:
+      match entKind:
+        case Hex.EntHive{}:
+          False{}
+        case Hex.EntBee{}:
           False{}
         case _:
           Hex.isTerrainWalkable(terrain)
@@ -274,13 +295,17 @@ def bfsExpandOne(
   nextDepth: U32,
   hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   memCells: Map<&2, Maybe<&2, MemCell>>,
+  blockEnemy: Bool,
+  myPlayer: U32,
   nextQ: List<&2, Hex.Coords>
 ) -> MultiBfsState:
   match already:
     case True{}:
       MultiBfsState{dists, nextQ}
     case False{}:
-      passable : Bool = isCellPassable(Hex.lookupCell(hexMap, key), lookupMem(memCells, key))
+      +mc : Maybe<&2, Hex.HexCell> = Hex.lookupCell(hexMap, key)
+      +mm : Maybe<&2, MemCell> = lookupMem(memCells, key)
+      passable : Bool = Bool.pick(Bool, blockEnemy, isCellPassableNoBee(mc, mm), isCellPassable(mc, mm))
       bfsExpandPassable(passable, dists, key, nxt, nextDepth, nextQ)
 
 def bfsExpandWithGet(
@@ -290,10 +315,12 @@ def bfsExpandWithGet(
   nextDepth: U32,
   hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   memCells: Map<&2, Maybe<&2, MemCell>>,
+  blockEnemy: Bool,
+  myPlayer: U32,
   nextQ: List<&2, Hex.Coords>
 ) -> MultiBfsState:
   (dists2, prev) = pair
-  bfsExpandOne(U32.is_lt(prev, 999), dists2, key, nxt, nextDepth, hexMap, memCells, nextQ)
+  bfsExpandOne(U32.is_lt(prev, 999), dists2, key, nxt, nextDepth, hexMap, memCells, blockEnemy, myPlayer, nextQ)
 
 def bfsStepOneDir(
   st: MultiBfsState,
@@ -301,11 +328,13 @@ def bfsStepOneDir(
   +nxt: Hex.Coords,
   +nextDepth: U32,
   +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
-  +memCells: Map<&2, Maybe<&2, MemCell>>
+  +memCells: Map<&2, Maybe<&2, MemCell>>,
+  +blockEnemy: Bool,
+  +myPlayer: U32
 ) -> MultiBfsState:
   match st:
     case MultiBfsState{dists, nq}:
-      bfsExpandWithGet(Map.get(U32, 999, dists, key), key, nxt, nextDepth, hexMap, memCells, nq)
+      bfsExpandWithGet(Map.get(U32, 999, dists, key), key, nxt, nextDepth, hexMap, memCells, blockEnemy, myPlayer, nq)
 
 def bfsStepDirs(
   dirs: List<&2, Hex.Direction>,
@@ -313,6 +342,8 @@ def bfsStepDirs(
   +nextDepth: U32,
   +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   +memCells: Map<&2, Maybe<&2, MemCell>>,
+  +blockEnemy: Bool,
+  +myPlayer: U32,
   st: MultiBfsState
 ) -> MultiBfsState:
   match dirs:
@@ -321,22 +352,24 @@ def bfsStepDirs(
     case Con{d, rest}:
       +nxt : Hex.Coords = Hex.step(cur, d)
       +key : String = Hex.coordsShow(nxt)
-      st2 : MultiBfsState = bfsStepOneDir(st, key, nxt, nextDepth, hexMap, memCells)
-      bfsStepDirs(rest, cur, nextDepth, hexMap, memCells, st2)
+      st2 : MultiBfsState = bfsStepOneDir(st, key, nxt, nextDepth, hexMap, memCells, blockEnemy, myPlayer)
+      bfsStepDirs(rest, cur, nextDepth, hexMap, memCells, blockEnemy, myPlayer, st2)
 
 def bfsLayer(
   q: List<&2, Hex.Coords>,
   +nextDepth: U32,
   +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   +memCells: Map<&2, Maybe<&2, MemCell>>,
+  +blockEnemy: Bool,
+  +myPlayer: U32,
   st: MultiBfsState
 ) -> MultiBfsState:
   match q:
     case Nil{}:
       st
     case Con{c, rest}:
-      st2 : MultiBfsState = bfsStepDirs(allDirs(), c, nextDepth, hexMap, memCells, st)
-      bfsLayer(rest, nextDepth, hexMap, memCells, st2)
+      st2 : MultiBfsState = bfsStepDirs(allDirs(), c, nextDepth, hexMap, memCells, blockEnemy, myPlayer, st)
+      bfsLayer(rest, nextDepth, hexMap, memCells, blockEnemy, myPlayer, st2)
 
 def mbfsDists(st: MultiBfsState) -> Map<&2, U32>:
   match st:
@@ -354,6 +387,8 @@ def multiBfsRun(
   +depth: U32,
   +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   +memCells: Map<&2, Maybe<&2, MemCell>>,
+  +blockEnemy: Bool,
+  +myPlayer: U32,
   dists: Map<&2, U32>
 ) -> Map<&2, U32>:
   match fuel q:
@@ -362,8 +397,8 @@ def multiBfsRun(
     case _ Nil{}:
       dists
     case 1n+p Con{h, t}:
-      +st2 : MultiBfsState = bfsLayer(Con{h, t}, U32.add(depth, 1), hexMap, memCells, MultiBfsState{dists, Nil{}})
-      multiBfsRun(p, mbfsNextQ(st2), U32.add(depth, 1), hexMap, memCells, mbfsDists(st2))
+      +st2 : MultiBfsState = bfsLayer(Con{h, t}, U32.add(depth, 1), hexMap, memCells, blockEnemy, myPlayer, MultiBfsState{dists, Nil{}})
+      multiBfsRun(p, mbfsNextQ(st2), U32.add(depth, 1), hexMap, memCells, blockEnemy, myPlayer, mbfsDists(st2))
 
 def seedDistsGo(
   srcs: List<&2, Hex.Coords>,
@@ -378,10 +413,12 @@ def seedDistsGo(
 def runMultiBfs(
   +srcs: List<&2, Hex.Coords>,
   hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
-  memCells: Map<&2, Maybe<&2, MemCell>>
+  memCells: Map<&2, Maybe<&2, MemCell>>,
+  blockEnemy: Bool,
+  myPlayer: U32
 ) -> Map<&2, U32>:
   d0 : Map<&2, U32> = seedDistsGo(srcs, Map.new(&2, U32))
-  multiBfsRun(22n, srcs, 0, hexMap, memCells, d0)
+  multiBfsRun(22n, srcs, 0, hexMap, memCells, blockEnemy, myPlayer, d0)
 
 # ============================================================================
 # Source Builders for the 3 Turn-Level Multi-Source BFS Maps
@@ -497,30 +534,65 @@ def fieldOrFrontierSrcs(
     case Nil{}:
       frontierSrcsGo(ws, memCells, Nil{})
 
+def pickFieldSrcsWithExpand(
+  expandNow: Bool,
+  hSiteSrcs: List<&2, Hex.Coords>,
+  +fSrcs: List<&2, Hex.Coords>
+) -> List<&2, Hex.Coords>:
+  match expandNow hSiteSrcs:
+    case True{} Con{h, t}:
+      Con{h, t}
+    case _ _:
+      fSrcs
+
 def buildTurnMaps(state: Hex.FullGameState, mem: FieldMem) -> TurnMaps:
   match state mem:
     case Hex.FullGameState{+turn, +maxTurns, beeCost, hiveCost, wallCost, +myPlayer, myResources, +hexMap, cells, myBees, +myHives} FieldMem{+memCells, +ws, fs}:
       hiveSrcs : List<&2, Hex.Coords> = hiveCoordsOf(myHives)
-      dHive : Map<&2, U32> = runMultiBfs(hiveSrcs, hexMap, memCells)
+      dHive : Map<&2, U32> = runMultiBfs(hiveSrcs, hexMap, memCells, False{}, myPlayer)
       fSrcs0 : List<&2, Hex.Coords> = harvestableFieldSrcsGo(fs, hexMap, memCells, myPlayer, turn, maxTurns, Nil{})
       fSrcs : List<&2, Hex.Coords> = fieldOrFrontierSrcs(fSrcs0, ws, memCells)
-      dField : Map<&2, U32> = runMultiBfs(fSrcs, hexMap, memCells)
       hSiteSrcs : List<&2, Hex.Coords> = hiveSiteSrcsGo(ws, memCells, myHives, turn, Nil{})
-      dHiveSite : Map<&2, U32> = runMultiBfs(hSiteSrcs, hexMap, memCells)
+      dField : Map<&2, U32> = runMultiBfs(fSrcs, hexMap, memCells, True{}, myPlayer)
+      dHiveSite : Map<&2, U32> = runMultiBfs(hSiteSrcs, hexMap, memCells, True{}, myPlayer)
       TurnMaps{dHive, dField, dHiveSite}
 
 # ============================================================================
 # Per-Bee 50-Feature Extraction (O(1) per Bee Using Shared TurnMaps!)
 # ============================================================================
 
-def isStepCloser(
+def minWalkableDistGo(
+  dirs: List<&2, Hex.Direction>,
+  +c: Hex.Coords,
+  +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
+  +dmap: Map<&2, U32>,
+  +best: U32
+) -> U32:
+  match dirs:
+    case Nil{}:
+      best
+    case Con{d, rest}:
+      +nbKey : String = Hex.coordsShow(Hex.step(c, d))
+      +walk : Bool = Hex.isWalkableCell(Hex.lookupCell(hexMap, nbKey))
+      +nd : U32 = Bool.pick(U32, walk, lookupDist(dmap, nbKey), 999)
+      best2 : U32 = U32.min(best, nd)
+      minWalkableDistGo(rest, c, hexMap, dmap, best2)
+
+def minWalkableDist(
+  c: Hex.Coords,
+  hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
+  dmap: Map<&2, U32>
+) -> U32:
+  minWalkableDistGo(allDirs(), c, hexMap, dmap, 999)
+
+def isBestStep(
   walkable: Bool,
   nbKey: String,
-  +curDist: U32,
+  +bestDist: U32,
   dmap: Map<&2, U32>
 ) -> Bool:
   +nbDist : U32 = lookupDist(dmap, nbKey)
-  Bool.and(walkable, Bool.and(U32.is_lt(nbDist, 999), U32.is_lt(nbDist, curDist)))
+  Bool.and(walkable, Bool.and(U32.is_lt(bestDist, 999), U32.is_eq(nbDist, bestDist)))
 
 def neighborFeats(
   +c: Hex.Coords,
@@ -528,7 +600,7 @@ def neighborFeats(
   +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   +dField: Map<&2, U32>,
   +dHive: Map<&2, U32>,
-  +curFieldDist: U32,
+  +bestFieldDist: U32,
   +curHiveDist: U32,
   +myPlayer: U32,
   tail: List<&2, Policy.I32>
@@ -536,18 +608,19 @@ def neighborFeats(
   +nbKey : String = Hex.coordsShow(Hex.step(c, d))
   +nb : Maybe<&2, Hex.HexCell> = Hex.lookupCell(hexMap, nbKey)
   +walk : Bool = Hex.isWalkableCell(nb)
+  +nbHD : U32 = lookupDist(dHive, nbKey)
   f0 : Policy.I32 = boolToQ10(walk)
   f1 : Policy.I32 = normFlowers(cellFlowersVal(nb))
-  f2 : Policy.I32 = boolToQ10(isStepCloser(walk, nbKey, curFieldDist, dField))
-  f3 : Policy.I32 = boolToQ10(isStepCloser(walk, nbKey, curHiveDist, dHive))
-  f4 : Policy.I32 = enemyFlagQ10(nb, myPlayer)
+  f2 : Policy.I32 = boolToQ10(isBestStep(walk, nbKey, bestFieldDist, dField))
+  f3 : Policy.I32 = boolToQ10(Bool.and(walk, Bool.and(U32.is_lt(nbHD, 999), U32.is_lt(nbHD, curHiveDist))))
+  f4 : Policy.I32 = enemyFlagQ10(nb, myPlayer, nbHD)
   Con{f0, Con{f1, Con{f2, Con{f3, Con{f4, tail}}}}}
 
 def hiveSiteStepFeats(
   +c: Hex.Coords,
   +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
   +dHiveSite: Map<&2, U32>,
-  +curSiteDist: U32,
+  +bestSiteDist: U32,
   tail: List<&2, Policy.I32>
 ) -> List<&2, Policy.I32>:
   +kSE : String = Hex.coordsShow(Hex.step(c, Hex.DirSE{}))
@@ -556,12 +629,12 @@ def hiveSiteStepFeats(
   +kNW : String = Hex.coordsShow(Hex.step(c, Hex.DirNW{}))
   +kNE : String = Hex.coordsShow(Hex.step(c, Hex.DirNE{}))
   +kE  : String = Hex.coordsShow(Hex.step(c, Hex.DirE{}))
-  sSE : Policy.I32 = boolToQ10(isStepCloser(Hex.isWalkableCell(Hex.lookupCell(hexMap, kSE)), kSE, curSiteDist, dHiveSite))
-  sSW : Policy.I32 = boolToQ10(isStepCloser(Hex.isWalkableCell(Hex.lookupCell(hexMap, kSW)), kSW, curSiteDist, dHiveSite))
-  sW  : Policy.I32 = boolToQ10(isStepCloser(Hex.isWalkableCell(Hex.lookupCell(hexMap, kW)),  kW,  curSiteDist, dHiveSite))
-  sNW : Policy.I32 = boolToQ10(isStepCloser(Hex.isWalkableCell(Hex.lookupCell(hexMap, kNW)), kNW, curSiteDist, dHiveSite))
-  sNE : Policy.I32 = boolToQ10(isStepCloser(Hex.isWalkableCell(Hex.lookupCell(hexMap, kNE)), kNE, curSiteDist, dHiveSite))
-  sE  : Policy.I32 = boolToQ10(isStepCloser(Hex.isWalkableCell(Hex.lookupCell(hexMap, kE)),  kE,  curSiteDist, dHiveSite))
+  sSE : Policy.I32 = boolToQ10(isBestStep(Hex.isWalkableCell(Hex.lookupCell(hexMap, kSE)), kSE, bestSiteDist, dHiveSite))
+  sSW : Policy.I32 = boolToQ10(isBestStep(Hex.isWalkableCell(Hex.lookupCell(hexMap, kSW)), kSW, bestSiteDist, dHiveSite))
+  sW  : Policy.I32 = boolToQ10(isBestStep(Hex.isWalkableCell(Hex.lookupCell(hexMap, kW)),  kW,  bestSiteDist, dHiveSite))
+  sNW : Policy.I32 = boolToQ10(isBestStep(Hex.isWalkableCell(Hex.lookupCell(hexMap, kNW)), kNW, bestSiteDist, dHiveSite))
+  sNE : Policy.I32 = boolToQ10(isBestStep(Hex.isWalkableCell(Hex.lookupCell(hexMap, kNE)), kNE, bestSiteDist, dHiveSite))
+  sE  : Policy.I32 = boolToQ10(isBestStep(Hex.isWalkableCell(Hex.lookupCell(hexMap, kE)),  kE,  bestSiteDist, dHiveSite))
   Con{sE, Con{sNE, Con{sNW, Con{sW, Con{sSW, Con{sSE, tail}}}}}}
 
 def countAdjActiveFieldsGo(
@@ -599,9 +672,12 @@ def extractWithMaps(state: Hex.FullGameState, tmaps: TurnMaps, bee: Hex.BeeInfo)
         case Hex.BeeInfo{+c, +coordStr, hasFlower}:
           +curCell : Maybe<&2, Hex.HexCell> = Hex.lookupCell(hexMap, coordStr)
           +curFl : U32 = cellFlowersVal(curCell)
+          +adjHive : Bool = Hex.hasAdjacentFriendlyHive(hexMap, c, myPlayer)
           +curHiveDist : U32 = lookupDist(dHive, coordStr)
           +curFieldDist : U32 = lookupDist(dField, coordStr)
           +curSiteDist : U32 = lookupDist(dHiveSite, coordStr)
+          +bestFieldDist : U32 = Bool.pick(U32, U32.is_zero(curFieldDist), 999, minWalkableDist(c, hexMap, dField))
+          +bestSiteDist : U32 = Bool.pick(U32, U32.is_zero(curSiteDist), 999, minWalkableDist(c, hexMap, dHiveSite))
           +hDistClamped : U32 = U32.min(curHiveDist, 8)
           f49 : Policy.I32 = Policy.i32Pos(U32.min(U32.mul(hDistClamped, 128), 1024))
           f48 : Policy.I32 = Policy.i32Pos(U32.min(U32.mul(U32.from_nat(List.length(&2, Hex.HiveInfo, myHives)), 170), 1024))
@@ -615,14 +691,14 @@ def extractWithMaps(state: Hex.FullGameState, tmaps: TurnMaps, bee: Hex.BeeInfo)
           f40 : Policy.I32 = boolToQ10(U32.is_ge(myResources, wallCost))
           f41 : Policy.I32 = boolToQ10(U32.is_ge(myResources, hiveCost))
           afford : List<&2, Policy.I32> = Con{f40, Con{f41, extra}}
-          siteFeats : List<&2, Policy.I32> = hiveSiteStepFeats(c, hexMap, dHiveSite, curSiteDist, afford)
-          nSE : List<&2, Policy.I32> = neighborFeats(c, Hex.DirSE{}, hexMap, dField, dHive, curFieldDist, curHiveDist, myPlayer, siteFeats)
-          nSW : List<&2, Policy.I32> = neighborFeats(c, Hex.DirSW{}, hexMap, dField, dHive, curFieldDist, curHiveDist, myPlayer, nSE)
-          nW  : List<&2, Policy.I32> = neighborFeats(c, Hex.DirW{},  hexMap, dField, dHive, curFieldDist, curHiveDist, myPlayer, nSW)
-          nNW : List<&2, Policy.I32> = neighborFeats(c, Hex.DirNW{}, hexMap, dField, dHive, curFieldDist, curHiveDist, myPlayer, nW)
-          nNE : List<&2, Policy.I32> = neighborFeats(c, Hex.DirNE{}, hexMap, dField, dHive, curFieldDist, curHiveDist, myPlayer, nNW)
-          nE  : List<&2, Policy.I32> = neighborFeats(c, Hex.DirE{},  hexMap, dField, dHive, curFieldDist, curHiveDist, myPlayer, nNE)
-          f3 : Policy.I32 = boolToQ10(Hex.hasAdjacentFriendlyHive(hexMap, c, myPlayer))
+          siteFeats : List<&2, Policy.I32> = hiveSiteStepFeats(c, hexMap, dHiveSite, bestSiteDist, afford)
+          nSE : List<&2, Policy.I32> = neighborFeats(c, Hex.DirSE{}, hexMap, dField, dHive, bestFieldDist, curHiveDist, myPlayer, siteFeats)
+          nSW : List<&2, Policy.I32> = neighborFeats(c, Hex.DirSW{}, hexMap, dField, dHive, bestFieldDist, curHiveDist, myPlayer, nSE)
+          nW  : List<&2, Policy.I32> = neighborFeats(c, Hex.DirW{},  hexMap, dField, dHive, bestFieldDist, curHiveDist, myPlayer, nSW)
+          nNW : List<&2, Policy.I32> = neighborFeats(c, Hex.DirNW{}, hexMap, dField, dHive, bestFieldDist, curHiveDist, myPlayer, nW)
+          nNE : List<&2, Policy.I32> = neighborFeats(c, Hex.DirNE{}, hexMap, dField, dHive, bestFieldDist, curHiveDist, myPlayer, nNW)
+          nE  : List<&2, Policy.I32> = neighborFeats(c, Hex.DirE{},  hexMap, dField, dHive, bestFieldDist, curHiveDist, myPlayer, nNE)
+          f3 : Policy.I32 = boolToQ10(adjHive)
           f2 : Policy.I32 = normTurn(turn, maxTurns)
           f1 : Policy.I32 = normResources(myResources)
           f0 : Policy.I32 = boolToQ10(hasFlower)
