@@ -374,7 +374,7 @@ def Laws.build_hive_blocked_without_resources(
   match bee:
     case Hex.BeeInfo{c, coordStr, hasFlower}:
       %Equal.sym(Bool, U32.is_ge(myResources, hiveCost), False{}, h)
-        : {Bool.and(_, Bool.and(Bool.not(hasFlower), Bool.and(Nat.is_lt(List.length(&2, Hex.HiveInfo, myHives), 6n), Bool.and(Hex.allHivesFar(myHives, c, 2n), Hex.hasAdjacentFlowerField(hexMap, c))))) == False{} : Bool}
+        : {Bool.and(_, Bool.and(Bool.not(hasFlower), Bool.and(Nat.is_lt(List.length(&2, Hex.HiveInfo, myHives), 8n), Bool.and(Hex.allHivesFar(myHives, c, 2n), Hex.hasAdjacentFlowerField(hexMap, c))))) == False{} : Bool}
       {==}
 
 # ============================================================================

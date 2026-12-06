@@ -659,7 +659,7 @@ def canBuildHive(
 ) -> Bool:
   Bool.and(canAfford,
     Bool.and(Bool.not(hasFlower),
-      Bool.and(Nat.is_lt(List.length(&2, HiveInfo, hives), 6n),
+      Bool.and(Nat.is_lt(List.length(&2, HiveInfo, hives), 8n),
         Bool.and(allHivesFar(hives, c, 2n),
           hasAdjacentFlowerField(m, c)))))
 
