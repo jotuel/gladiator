@@ -221,6 +221,43 @@ def forward(x: List<&2, I32>, net: Network) -> Network & List<&2, F32>:
       forwardL2(b1, w2, b2, w3, b3, matVec(w1, xArr, b1, True{}))
 
 # ============================================================================
+# Macro-Economy Gating MLP (10 -> 8 -> 2) reusing matVec
+# ============================================================================
+
+type MacroNetwork is Type:
+  MacroNetwork{
+    mw1: List<&1, A.F32Array>,
+    mb1: List<&2, F32>,
+    mw2: List<&1, A.F32Array>,
+    mb2: List<&2, F32>
+  }
+
+def forwardMacroDone(
+  mw1b: List<&1, A.F32Array>,
+  mb1: List<&2, F32>,
+  mb2: List<&2, F32>,
+  r2: List<&1, A.F32Array> & A.F32Array & List<&2, F32>
+) -> MacroNetwork & List<&2, F32>:
+  (mw2b, h1b, logits) = r2
+  (MacroNetwork{mw1b, mb1, mw2b, mb2}, logits)
+
+def forwardMacroL2(
+  mb1: List<&2, F32>,
+  mw2: List<&1, A.F32Array>,
+  +mb2: List<&2, F32>,
+  r1: List<&1, A.F32Array> & A.F32Array & List<&2, F32>
+) -> MacroNetwork & List<&2, F32>:
+  (mw1b, x1, h1List) = r1
+  h1Arr : A.F32Array = A.from_list(h1List)
+  forwardMacroDone(mw1b, mb1, mb2, matVec(mw2, h1Arr, mb2, False{}))
+
+def forwardMacro(x: List<&2, I32>, mnet: MacroNetwork) -> MacroNetwork & List<&2, F32>:
+  match mnet:
+    case MacroNetwork{mw1, +mb1, mw2, mb2}:
+      xArr : A.F32Array = featuresToF32Array(x)
+      forwardMacroL2(mb1, mw2, mb2, matVec(mw1, xArr, mb1, True{}))
+
+# ============================================================================
 # NaN-Safe Proven Action-Masked Argmax over F32
 # ============================================================================
 

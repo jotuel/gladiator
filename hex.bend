@@ -267,6 +267,53 @@ def natDiv2(n: Nat) -> Nat:
     case 2n+p:
       1n+natDiv2(p)
 
+def intNeg(x: Int) -> Int:
+  match x:
+    case Pos{0n}:
+      Pos{0n}
+    case Pos{1n+p}:
+      Neg{p}
+    case Neg{n}:
+      Pos{1n+n}
+
+def intAbs(x: Int) -> Nat:
+  match x:
+    case Pos{n}:
+      n
+    case Neg{n}:
+      1n+n
+
+def intFromSignMag(isNeg: Bool, mag: Nat) -> Int:
+  match isNeg:
+    case True{}:
+      intNegFromNat(mag)
+    case False{}:
+      Pos{mag}
+
+def intFromSignMagPair(p: Bool & Nat) -> Int:
+  (isNeg, mag) = p
+  intFromSignMag(isNeg, mag)
+
+def intSub(a: Int, b: Int) -> Int:
+  intFromSignMagPair(intDiffSignMag(a, b))
+
+def intAdd(a: Int, b: Int) -> Int:
+  intSub(a, intNeg(b))
+
+def intMul2(x: Int) -> Int:
+  match x:
+    case Pos{n}:
+      Pos{Nat.mul(2n, n)}
+    case Neg{n}:
+      intNegFromNat(Nat.mul(2n, 1n+n))
+
+def intDiv2(x: Int) -> Int:
+  match x:
+    case Pos{n}:
+      Pos{natDiv2(n)}
+    case Neg{n}:
+      intNegFromNat(natDiv2(1n+n))
+
 def hexDistance(a: Coords, b: Coords) -> Nat:
   match a b:
     case Coords{ar, ac} Coords{br, bc}:
@@ -521,6 +568,7 @@ type FullGameState is Data:
     beeCost: U32,
     hiveCost: U32,
     wallCost: U32,
+    numPlayers: U32,
     myPlayer: U32,
     myResources: U32,
     hexMap: Map<&2, Maybe<&2, HexCell>>,
@@ -672,7 +720,7 @@ def canBuildHive(
 #   20     : STAY (no-op / guard current hex, always legal)
 def legalActions(state: FullGameState, +bee: BeeInfo) -> List<&2, Bool>:
   match state:
-    case FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, +myPlayer, +myResources, +hexMap, cells, myBees, +myHives}:
+    case FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, numPlayers, +myPlayer, +myResources, +hexMap, cells, myBees, +myHives}:
       match bee:
         case BeeInfo{+c, +coordStr, +hasFlower}:
           +mE : Bool = isWalkableCell(lookupNeighbor(hexMap, c, DirE{}))

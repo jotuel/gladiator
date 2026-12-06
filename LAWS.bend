@@ -26,6 +26,20 @@ law hex_distance_neighbor_is_one:
   for d: Hex.Direction
   {Hex.hexDistance(Hex.Coords{Hex.Pos{5n}, Hex.Pos{5n}}, Hex.step(Hex.Coords{Hex.Pos{5n}, Hex.Pos{5n}}, d)) == 1n : Nat}
 
+law rotate60_order_6:
+  for c: Features.Cube
+  {Features.rotate60(Features.rotate60(Features.rotate60(Features.rotate60(Features.rotate60(Features.rotate60(c)))))) == c : Features.Cube}
+
+law mirror4_involutive:
+  for c: Features.Cube
+  {Features.mirror4(Features.mirror4(c)) == c : Features.Cube}
+
+law coords_cube_roundtrip_r8:
+  {Features.cubeToCoords(8, Features.coordsToCube(8, Hex.Coords{Hex.Pos{11n}, Hex.Pos{23n}})) == Hex.Coords{Hex.Pos{11n}, Hex.Pos{23n}} : Hex.Coords}
+
+law coords_cube_roundtrip_r9:
+  {Features.cubeToCoords(9, Features.coordsToCube(9, Hex.Coords{Hex.Pos{11n}, Hex.Pos{13n}})) == Hex.Coords{Hex.Pos{11n}, Hex.Pos{13n}} : Hex.Coords}
+
 # ============================================================================
 # 2. Action Space & Order Validity Laws
 # ============================================================================
@@ -91,6 +105,7 @@ law build_wall_blocked_without_resources:
   for beeCost: U32
   for hiveCost: U32
   for +wallCost: U32
+  for numPlayers: U32
   for myPlayer: U32
   for +myResources: U32
   for hexMap: Map<&2, Maybe<&2, Hex.HexCell>>
@@ -102,7 +117,7 @@ law build_wall_blocked_without_resources:
   for h: {U32.is_ge(myResources, wallCost) == False{} : Bool}
   {Policy.maskAt(
      Hex.legalActions(
-       Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, myPlayer, myResources, hexMap, cells, myBees, myHives},
+       Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, numPlayers, myPlayer, myResources, hexMap, cells, myBees, myHives},
        bee),
      Nat.add(13n, Hex.directionToNat(d)))
    == False{} : Bool}
@@ -115,6 +130,7 @@ law build_hive_blocked_without_resources:
   for beeCost: U32
   for +hiveCost: U32
   for wallCost: U32
+  for numPlayers: U32
   for myPlayer: U32
   for +myResources: U32
   for hexMap: Map<&2, Maybe<&2, Hex.HexCell>>
@@ -125,10 +141,57 @@ law build_hive_blocked_without_resources:
   for h: {U32.is_ge(myResources, hiveCost) == False{} : Bool}
   {Policy.maskAt(
      Hex.legalActions(
-       Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, myPlayer, myResources, hexMap, cells, myBees, myHives},
+       Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, numPlayers, myPlayer, myResources, hexMap, cells, myBees, myHives},
        bee),
      19n)
    == False{} : Bool}
+
+# Reserve-floor spending guard conserves exact budget whenever it succeeds.
+law reserve_floor_conserves:
+  for +rem: Nat
+  for +cost: Nat
+  for reserve: Nat
+  for +rem2: Nat
+  for h: {Budget.trySpendWithReserve(rem, cost, reserve) == Some{rem2} : Maybe<&2, Nat>}
+  {Nat.add(cost, rem2) == rem : Nat}
+
+# Macro-gated reconciliation NEVER overspends for ANY spawnSlots, wallSlots, or reserveFloor.
+law reconcile_macro_never_overspends:
+  for +decisions: List<&2, Budget.BeeDecision>
+  for +hives: List<&2, Hex.HiveInfo>
+  for +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>
+  for +budget: Nat
+  for +wallCost: Nat
+  for +hiveCost: Nat
+  for +beeCost: Nat
+  for +spawnSlots: Nat
+  for +wallSlots: Nat
+  for +reserveFloor: Nat
+  {Nat.is_le(
+     Budget.totalOrdersCost(
+       Budget.reconcileBudgetsMacro(decisions, hives, hexMap, budget, wallCost, hiveCost, beeCost, spawnSlots, wallSlots, reserveFloor),
+       wallCost,
+       hiveCost,
+       beeCost),
+     budget)
+   == True{} : Bool}
+
+# Macro-gated reconciliation NEVER produces target-hex collisions for ANY parameters.
+law reconcile_macro_no_target_collisions:
+  for +decisions: List<&2, Budget.BeeDecision>
+  for +hives: List<&2, Hex.HiveInfo>
+  for +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>
+  for +budget: Nat
+  for +wallCost: Nat
+  for +hiveCost: Nat
+  for +beeCost: Nat
+  for +spawnSlots: Nat
+  for +wallSlots: Nat
+  for +reserveFloor: Nat
+  {Budget.ordersNoTargetCollisions(
+     Budget.reconcileBudgetsMacro(decisions, hives, hexMap, budget, wallCost, hiveCost, beeCost, spawnSlots, wallSlots, reserveFloor),
+     Nil{})
+   == True{} : Bool}
 
 # Shared resource reconciliation NEVER overspends the initial budget across
 # all emitted BUILD_WALL, BUILD_HIVE, and SPAWN orders.
@@ -181,6 +244,7 @@ law spawn_respects_cutoff_and_cap:
   for +maxTurns: U32
   for +numBees: Nat
   for +numHives: Nat
+  for +reserveFloor: Nat
   for +reserved: List<&2, String>
   for h: {Budget.canSpawnNow(turn, maxTurns, numBees, numHives) == False{} : Bool}
   {Budget.reconcileOrders(
@@ -190,6 +254,7 @@ law spawn_respects_cutoff_and_cap:
        rem,
        beeCost,
        Budget.spawnSlotsFor(turn, maxTurns, numBees, numHives),
+       reserveFloor,
        reserved))
    == Nil{} : List<&2, Hex.Order>}
 
@@ -232,7 +297,10 @@ law golden_feature_vector:
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 256},
      Policy.I32{False{}, 170},  Policy.I32{False{}, 170},  Policy.I32{False{}, 170},  Policy.I32{False{}, 128},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 1024},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0}
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 1024},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 768},  Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0}
    ]
    : List<&2, Policy.I32>}
 
@@ -258,7 +326,10 @@ law golden_bfs_around_rock:
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 1024},
      Policy.I32{False{}, 128},  Policy.I32{False{}, 1024},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0}
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 1024},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 768},  Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0}
    ]
    : List<&2, Policy.I32>}
 

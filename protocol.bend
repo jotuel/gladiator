@@ -521,27 +521,33 @@ def parseMyResourcesVal(v: Json.Val, myPlayer: U32) -> U32:
 
 def applyRulesToState(st: Hex.FullGameState, r: RulesInfo) -> Hex.FullGameState:
   match st r:
-    case Hex.FullGameState{turn, mt, bc, hc, wc, mp, mr, hm, cells, bees, hives} RulesInfo{maxTurns, beeCost, hiveCost, wallCost}:
-      Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, mp, mr, hm, cells, bees, hives}
+    case Hex.FullGameState{turn, mt, bc, hc, wc, np, mp, mr, hm, cells, bees, hives} RulesInfo{maxTurns, beeCost, hiveCost, wallCost}:
+      Hex.FullGameState{turn, maxTurns, beeCost, hiveCost, wallCost, np, mp, mr, hm, cells, bees, hives}
 
 def applyHexesToState(st: Hex.FullGameState, ha: HexAccum) -> Hex.FullGameState:
   match st ha:
-    case Hex.FullGameState{turn, mt, bc, hc, wc, mp, mr, hm, cells, bees, hives} HexAccum{hm2, cells2, bees2, hives2}:
-      Hex.FullGameState{turn, mt, bc, hc, wc, mp, mr, hm2, cells2, bees2, hives2}
+    case Hex.FullGameState{turn, mt, bc, hc, wc, np, mp, mr, hm, cells, bees, hives} HexAccum{hm2, cells2, bees2, hives2}:
+      Hex.FullGameState{turn, mt, bc, hc, wc, np, mp, mr, hm2, cells2, bees2, hives2}
 
 def setTurn(st: Hex.FullGameState, turn2: U32) -> Hex.FullGameState:
   match st:
-    case Hex.FullGameState{turn, mt, bc, hc, wc, mp, mr, hm, cells, bees, hives}:
-      Hex.FullGameState{turn2, mt, bc, hc, wc, mp, mr, hm, cells, bees, hives}
+    case Hex.FullGameState{turn, mt, bc, hc, wc, np, mp, mr, hm, cells, bees, hives}:
+      Hex.FullGameState{turn2, mt, bc, hc, wc, np, mp, mr, hm, cells, bees, hives}
+
+def setNumPlayers(st: Hex.FullGameState, np2: U32) -> Hex.FullGameState:
+  match st:
+    case Hex.FullGameState{turn, mt, bc, hc, wc, np, mp, mr, hm, cells, bees, hives}:
+      Hex.FullGameState{turn, mt, bc, hc, wc, np2, mp, mr, hm, cells, bees, hives}
 
 def setMyResources(st: Hex.FullGameState, mr2: U32) -> Hex.FullGameState:
   match st:
-    case Hex.FullGameState{turn, mt, bc, hc, wc, mp, mr, hm, cells, bees, hives}:
-      Hex.FullGameState{turn, mt, bc, hc, wc, mp, mr2, hm, cells, bees, hives}
+    case Hex.FullGameState{turn, mt, bc, hc, wc, np, mp, mr, hm, cells, bees, hives}:
+      Hex.FullGameState{turn, mt, bc, hc, wc, np, mp, mr2, hm, cells, bees, hives}
 
 def gameStateStep(
   isTurn: Bool,
   isRules: Bool,
+  isNumPlayers: Bool,
   isRes: Bool,
   isHexes: Bool,
   acc: Hex.FullGameState,
@@ -556,15 +562,19 @@ def gameStateStep(
         case True{}:
           applyRulesToState(acc, parseRulesVal(v))
         case False{}:
-          match isRes:
+          match isNumPlayers:
             case True{}:
-              setMyResources(acc, parseMyResourcesVal(v, myPlayer))
+              setNumPlayers(acc, u32Or(Json.u32(v), 2))
             case False{}:
-              match isHexes:
+              match isRes:
                 case True{}:
-                  applyHexesToState(acc, parseHexesVal(v, myPlayer))
+                  setMyResources(acc, parseMyResourcesVal(v, myPlayer))
                 case False{}:
-                  acc
+                  match isHexes:
+                    case True{}:
+                      applyHexesToState(acc, parseHexesVal(v, myPlayer))
+                    case False{}:
+                      acc
 
 def gameStateOfKvs(kvs: List<&1, Bytes.Bytes & Json.Val>, acc: Hex.FullGameState, +myPlayer: U32) -> Hex.FullGameState:
   match kvs:
@@ -575,6 +585,7 @@ def gameStateOfKvs(kvs: List<&1, Bytes.Bytes & Json.Val>, acc: Hex.FullGameState
       acc2 : Hex.FullGameState = gameStateStep(
         String.eq(ks, "turn"),
         String.eq(ks, "rules"),
+        String.eq(ks, "numPlayers"),
         String.eq(ks, "playerResources"),
         String.eq(ks, "hexes"),
         acc,
@@ -583,7 +594,7 @@ def gameStateOfKvs(kvs: List<&1, Bytes.Bytes & Json.Val>, acc: Hex.FullGameState
       gameStateOfKvs(rest, acc2, myPlayer)
 
 def emptyFullGameState(myPlayer: U32) -> Hex.FullGameState:
-  Hex.FullGameState{0, 1000, 6, 16, 1, myPlayer, 0, Hex.emptyHexMap(), Nil{}, Nil{}, Nil{}}
+  Hex.FullGameState{0, 1000, 6, 16, 1, 2, myPlayer, 0, Hex.emptyHexMap(), Nil{}, Nil{}, Nil{}}
 
 def parseGameStateVal(g: Maybe<&1, Json.Val>, +myPlayer: U32) -> Hex.FullGameState:
   match g:

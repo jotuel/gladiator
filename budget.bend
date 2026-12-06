@@ -51,6 +51,12 @@ def trySpend(rem: Nat, cost: Nat) -> Maybe<&2, Nat>:
     case 1n+rp 1n+cp:
       trySpend(rp, cp)
 
+def canSpendWithReserve(rem: Nat, cost: Nat, reserve: Nat) -> Bool:
+  Nat.is_ge(rem, Nat.add(cost, reserve))
+
+def trySpendWithReserve(+rem: Nat, +cost: Nat, reserve: Nat) -> Maybe<&2, Nat>:
+  Bool.pick(Maybe<&2, Nat>, canSpendWithReserve(rem, cost, reserve), trySpend(rem, cost), None{})
+
 def orderCostMatch(
   isWall: Bool,
   isHive: Bool,
@@ -276,6 +282,7 @@ def planHiveSpawnsStep(
   coordStr: String,
   +rem: Nat,
   beeCost: Nat,
+  reserveFloor: Nat,
   slotsRest: Nat,
   reserved: List<&2, String>,
   tail: Nat -> Nat -> List<&2, String> -> ReconcileResult
@@ -284,7 +291,7 @@ def planHiveSpawnsStep(
     case None{}:
       tail(rem, 1n+slotsRest, reserved)
     case Some{d}:
-      spawnWithBudget(trySpend(rem, beeCost), coordStr, d, rem, slotsRest, reserved, tail)
+      spawnWithBudget(trySpendWithReserve(rem, beeCost, reserveFloor), coordStr, d, rem, slotsRest, reserved, tail)
 
 def planHiveSpawns(
   hives: List<&2, Hex.HiveInfo>,
@@ -292,6 +299,7 @@ def planHiveSpawns(
   +rem: Nat,
   +beeCost: Nat,
   spawnSlots: Nat,
+  +reserveFloor: Nat,
   +reserved: List<&2, String>
 ) -> ReconcileResult:
   match hives spawnSlots:
@@ -306,9 +314,10 @@ def planHiveSpawns(
         coordStr,
         rem,
         beeCost,
+        reserveFloor,
         slotsRest,
         reserved,
-        r => s => res2 => planHiveSpawns(rest, hexMap, r, beeCost, s, res2))
+        r => s => res2 => planHiveSpawns(rest, hexMap, r, beeCost, s, reserveFloor, res2))
 
 # ============================================================================
 # Bee Build Reconciliation + Hive Spawns
@@ -320,14 +329,16 @@ def reconcileSpendBranch(
   coordStr: String,
   fallbacks: List<&2, Hex.Action>,
   rem: Nat,
+  wsOk: Nat,
+  wsFail: Nat,
   +reserved: List<&2, String>,
-  tail: Nat -> List<&2, String> -> ReconcileResult
+  tail: Nat -> Nat -> List<&2, String> -> ReconcileResult
 ) -> ReconcileResult:
   match spent:
     case None{}:
-      emitFreeWithReserve(pickFallbackOrder(coordStr, fallbacks, reserved), rem, reserved, tail)
+      emitFreeWithReserve(pickFallbackOrder(coordStr, fallbacks, reserved), rem, reserved, r => res2 => tail(r, wsFail, res2))
     case Some{rem2}:
-      prependMaybeOrder(Some{spendOrder}, tail(rem2, addReserved(orderTarget(spendOrder), reserved)))
+      prependMaybeOrder(Some{spendOrder}, tail(rem2, wsOk, addReserved(orderTarget(spendOrder), reserved)))
 
 def reconcileSpend(
   isRes: Bool,
@@ -336,14 +347,16 @@ def reconcileSpend(
   coordStr: String,
   fallbacks: List<&2, Hex.Action>,
   rem: Nat,
+  wsOk: Nat,
+  wsFail: Nat,
   +reserved: List<&2, String>,
-  tail: Nat -> List<&2, String> -> ReconcileResult
+  tail: Nat -> Nat -> List<&2, String> -> ReconcileResult
 ) -> ReconcileResult:
   match isRes:
     case True{}:
-      emitFreeWithReserve(pickFallbackOrder(coordStr, fallbacks, reserved), rem, reserved, tail)
+      emitFreeWithReserve(pickFallbackOrder(coordStr, fallbacks, reserved), rem, reserved, r => res2 => tail(r, wsFail, res2))
     case False{}:
-      reconcileSpendBranch(spent, spendOrder, coordStr, fallbacks, rem, reserved, tail)
+      reconcileSpendBranch(spent, spendOrder, coordStr, fallbacks, rem, wsOk, wsFail, reserved, tail)
 
 def reconcileMoveBranch(
   isRes: Bool,
@@ -378,31 +391,39 @@ def reconcileOneBee(
   +rem: Nat,
   wallCost: Nat,
   hiveCost: Nat,
+  +wallSlots: Nat,
+  reserveFloor: Nat,
   +reserved: List<&2, String>,
-  tail: Nat -> List<&2, String> -> ReconcileResult
+  tail: Nat -> Nat -> List<&2, String> -> ReconcileResult
 ) -> ReconcileResult:
   match primary:
     case None{}:
-      emitFreeWithReserve(pickFallbackOrder(coordStr, fallbacks, reserved), rem, reserved, tail)
+      emitFreeWithReserve(pickFallbackOrder(coordStr, fallbacks, reserved), rem, reserved, r => res2 => tail(r, wallSlots, res2))
     case Some{act}:
       match act:
         case Hex.ActMove{d}:
-          reconcileMove(coordStr, d, fallbacks, rem, reserved, tail)
+          reconcileMove(coordStr, d, fallbacks, rem, reserved, r => res2 => tail(r, wallSlots, res2))
         case Hex.ActAttack{d}:
-          prependMaybeOrder(Some{Hex.Order{"ATTACK", coordStr, True{}, d}}, tail(rem, reserved))
+          prependMaybeOrder(Some{Hex.Order{"ATTACK", coordStr, True{}, d}}, tail(rem, wallSlots, reserved))
         case Hex.ActForage{}:
-          prependMaybeOrder(Some{Hex.Order{"FORAGE", coordStr, False{}, Hex.DirE{}}}, tail(rem, reserved))
+          prependMaybeOrder(Some{Hex.Order{"FORAGE", coordStr, False{}, Hex.DirE{}}}, tail(rem, wallSlots, reserved))
         case Hex.ActBuildWall{d}:
-          +ord : Hex.Order = Hex.Order{"BUILD_WALL", coordStr, True{}, d}
-          reconcileSpend(
-            isTargetReserved(orderTarget(ord), reserved),
-            trySpend(rem, wallCost),
-            ord,
-            coordStr,
-            fallbacks,
-            rem,
-            reserved,
-            tail)
+          match wallSlots:
+            case 0n:
+              emitFreeWithReserve(pickFallbackOrder(coordStr, fallbacks, reserved), rem, reserved, r => res2 => tail(r, 0n, res2))
+            case 1n+wsRest:
+              +ord : Hex.Order = Hex.Order{"BUILD_WALL", coordStr, True{}, d}
+              reconcileSpend(
+                isTargetReserved(orderTarget(ord), reserved),
+                trySpendWithReserve(rem, wallCost, reserveFloor),
+                ord,
+                coordStr,
+                fallbacks,
+                rem,
+                wsRest,
+                1n+wsRest,
+                reserved,
+                tail)
         case Hex.ActBuildHive{}:
           +ord : Hex.Order = Hex.Order{"BUILD_HIVE", coordStr, False{}, Hex.DirE{}}
           reconcileSpend(
@@ -412,10 +433,12 @@ def reconcileOneBee(
             coordStr,
             fallbacks,
             rem,
+            wallSlots,
+            wallSlots,
             reserved,
             tail)
         case Hex.ActStay{}:
-          tail(rem, reserved)
+          tail(rem, wallSlots, reserved)
 
 def reconcileAll(
   decisions: List<&2, BeeDecision>,
@@ -426,11 +449,13 @@ def reconcileAll(
   +hiveCost: Nat,
   +beeCost: Nat,
   spawnSlots: Nat,
+  wallSlots: Nat,
+  +reserveFloor: Nat,
   reserved: List<&2, String>
 ) -> ReconcileResult:
   match decisions:
     case Nil{}:
-      planHiveSpawns(hives, hexMap, rem, beeCost, spawnSlots, reserved)
+      planHiveSpawns(hives, hexMap, rem, beeCost, spawnSlots, reserveFloor, reserved)
     case Con{BeeDecision{coordStr, primary, fallbacks}, rest}:
       reconcileOneBee(
         coordStr,
@@ -439,8 +464,10 @@ def reconcileAll(
         rem,
         wallCost,
         hiveCost,
+        wallSlots,
+        reserveFloor,
         reserved,
-        r => res2 => reconcileAll(rest, hives, hexMap, r, wallCost, hiveCost, beeCost, spawnSlots, res2))
+        r => ws2 => res2 => reconcileAll(rest, hives, hexMap, r, wallCost, hiveCost, beeCost, spawnSlots, ws2, reserveFloor, res2))
 
 def reconcileOrders(res: ReconcileResult) -> List<&2, Hex.Order>:
   match res:
@@ -461,6 +488,20 @@ def ordersNoTargetCollisions(orders: List<&2, Hex.Order>, +seen: List<&2, String
         Bool.not(isTargetReserved(orderTarget(o), seen)),
         ordersNoTargetCollisions(rest, addReserved(orderTarget(o), seen)))
 
+def reconcileBudgetsMacro(
+  decisions: List<&2, BeeDecision>,
+  hives: List<&2, Hex.HiveInfo>,
+  hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
+  initialBudget: Nat,
+  wallCost: Nat,
+  hiveCost: Nat,
+  beeCost: Nat,
+  spawnSlots: Nat,
+  wallSlots: Nat,
+  reserveFloor: Nat
+) -> List<&2, Hex.Order>:
+  reconcileOrders(reconcileAll(decisions, hives, hexMap, initialBudget, wallCost, hiveCost, beeCost, spawnSlots, wallSlots, reserveFloor, Nil{}))
+
 def reconcileBudgets(
   decisions: List<&2, BeeDecision>,
   hives: List<&2, Hex.HiveInfo>,
@@ -475,4 +516,4 @@ def reconcileBudgets(
   numHives: Nat
 ) -> List<&2, Hex.Order>:
   spawnSlots : Nat = spawnSlotsFor(turn, maxTurns, numBees, numHives)
-  reconcileOrders(reconcileAll(decisions, hives, hexMap, initialBudget, wallCost, hiveCost, beeCost, spawnSlots, Nil{}))
+  reconcileOrders(reconcileAll(decisions, hives, hexMap, initialBudget, wallCost, hiveCost, beeCost, spawnSlots, 2n, 0n, Nil{}))
