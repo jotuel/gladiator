@@ -300,7 +300,8 @@ law golden_feature_vector:
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 1024},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 768},  Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0}
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 768},  Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 512}
    ]
    : List<&2, Policy.I32>}
 
@@ -329,7 +330,8 @@ law golden_bfs_around_rock:
      Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 1024}, Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
      Policy.I32{False{}, 0},    Policy.I32{False{}, 1024},
-     Policy.I32{False{}, 0},    Policy.I32{False{}, 768},  Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0}
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 768},  Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},    Policy.I32{False{}, 0},
+     Policy.I32{False{}, 0},    Policy.I32{False{}, 640}
    ]
    : List<&2, Policy.I32>}
 

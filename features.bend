@@ -1390,7 +1390,8 @@ def wallTacticalFeats(
   +dHive: Map<&2, U32>,
   +curHiveDist: U32,
   +myPlayer: U32,
-  +enemyHives: List<&2, Hex.Coords>
+  +enemyHives: List<&2, Hex.Coords>,
+  tail: List<&2, Policy.I32>
 ) -> List<&2, Policy.I32>:
   wE  : Policy.I32 = wallTacticalOne(c, Hex.DirE{},  hexMap, dHive, curHiveDist, myPlayer, enemyHives)
   wNE : Policy.I32 = wallTacticalOne(c, Hex.DirNE{}, hexMap, dHive, curHiveDist, myPlayer, enemyHives)
@@ -1398,7 +1399,38 @@ def wallTacticalFeats(
   wW  : Policy.I32 = wallTacticalOne(c, Hex.DirW{},  hexMap, dHive, curHiveDist, myPlayer, enemyHives)
   wSW : Policy.I32 = wallTacticalOne(c, Hex.DirSW{}, hexMap, dHive, curHiveDist, myPlayer, enemyHives)
   wSE : Policy.I32 = wallTacticalOne(c, Hex.DirSE{}, hexMap, dHive, curHiveDist, myPlayer, enemyHives)
-  [wE, wNE, wNW, wW, wSW, wSE]
+  Con{wE, Con{wNE, Con{wNW, Con{wW, Con{wSW, Con{wSE, tail}}}}}}
+
+def carryingThreatFeat(hasFlower: Bool, +curEnemyDist: U32) -> Policy.I32:
+  raw : U32 = Bool.pick(
+    U32,
+    U32.is_eq(curEnemyDist, 1),
+    1024,
+    Bool.pick(U32, U32.is_eq(curEnemyDist, 2), 512, 0))
+  Policy.i32Pos(Bool.pick(U32, hasFlower, raw, 0))
+
+def countFriendlyBeesR3Go(bees: List<&2, Hex.BeeInfo>, +c: Hex.Coords, +acc: U32) -> U32:
+  match bees:
+    case Nil{}:
+      acc
+    case Con{Hex.BeeInfo{bc, bcs, bhf}, rest}:
+      ok : Bool = Nat.is_le(Hex.hexDistance(c, bc), 3n)
+      countFriendlyBeesR3Go(rest, c, Bool.pick(U32, ok, U32.add(acc, 1), acc))
+
+def countEnemyBeesR3Go(cells: List<&2, Hex.HexCell>, +c: Hex.Coords, +myPlayer: U32, +acc: U32) -> U32:
+  match cells:
+    case Nil{}:
+      acc
+    case Con{Hex.HexCell{hc, hcs, terrain, flowers, entKind, entPlayer, hasFlower}, rest}:
+      ok : Bool = Bool.and(isEnemyBeeEnt(entKind, entPlayer, myPlayer), Nat.is_le(Hex.hexDistance(c, hc), 3n))
+      countEnemyBeesR3Go(rest, c, myPlayer, Bool.pick(U32, ok, U32.add(acc, 1), acc))
+
+def localBeeAdvFeat(+c: Hex.Coords, myBees: List<&2, Hex.BeeInfo>, cells: List<&2, Hex.HexCell>, myPlayer: U32) -> Policy.I32:
+  +fCnt : U32 = countFriendlyBeesR3Go(myBees, c, 0)
+  +eCnt : U32 = countEnemyBeesR3Go(cells, c, myPlayer, 0)
+  +shifted : U32 = Bool.pick(U32, U32.is_ge(U32.add(fCnt, 4), eCnt), U32.sub(U32.add(fCnt, 4), eCnt), 0)
+  clamped : U32 = U32.min(shifted, 8)
+  Policy.i32Pos(U32.mul(clamped, 128))
 
 def fallbackFieldStepFeats(
   +c: Hex.Coords,
@@ -1459,7 +1491,7 @@ def extractWithMaps(state: Hex.FullGameState, tmaps: TurnMaps, bee: Hex.BeeInfo)
   match state tmaps:
     case Hex.FullGameState{+turn, +maxTurns, beeCost, hiveCost, wallCost, numPlayers, +myPlayer, +myResources, +hexMap, cells, myBees, +myHives} TurnMaps{+dHive, +dField, +dHiveSite, +dEnemy, assigned, +enemyHives, numHarv, hasSite}:
       match bee:
-        case Hex.BeeInfo{+c, +coordStr, hasFlower}:
+        case Hex.BeeInfo{+c, +coordStr, +hasFlower}:
           +curCell : Maybe<&2, Hex.HexCell> = Hex.lookupCell(hexMap, coordStr)
           +curFl : U32 = cellFlowersVal(curCell)
           +adjHive : Bool = Hex.hasAdjacentFriendlyHive(hexMap, c, myPlayer)
@@ -1470,7 +1502,9 @@ def extractWithMaps(state: Hex.FullGameState, tmaps: TurnMaps, bee: Hex.BeeInfo)
           +bestFieldDist : U32 = Bool.pick(U32, U32.is_zero(curFieldDist), 999, minWalkableDist(c, hexMap, dField))
           +bestSiteDist : U32 = Bool.pick(U32, U32.is_zero(curSiteDist), 999, minWalkableDist(c, hexMap, dHiveSite))
           +hDistClamped : U32 = U32.min(curHiveDist, 8)
-          wFeats : List<&2, Policy.I32> = wallTacticalFeats(c, hexMap, dHive, curHiveDist, myPlayer, enemyHives)
+          f72 : Policy.I32 = carryingThreatFeat(hasFlower, curEnemyDist)
+          f73 : Policy.I32 = localBeeAdvFeat(c, myBees, cells, myPlayer)
+          wFeats : List<&2, Policy.I32> = wallTacticalFeats(c, hexMap, dHive, curHiveDist, myPlayer, enemyHives, Con{f72, Con{f73, Nil{}}})
           f65 : Policy.I32 = normDist16(minHexDistU32(c, enemyHives))
           f64 : Policy.I32 = Policy.i32Pos(U32.min(U32.mul(countAdjFriendlyEmptyBeesGo(allDirs(), hexMap, c, myPlayer, 0), 256), 1024))
           tail58 : List<&2, Policy.I32> = claimedFieldStepFeats(lookupAssigned(assigned, coordStr), c, hexMap, dField, bestFieldDist, Con{f64, Con{f65, wFeats}})
