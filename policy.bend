@@ -220,68 +220,122 @@ def forward(x: List<&2, I32>, net: Network) -> Network & List<&2, F32>:
       xArr : A.F32Array = featuresToF32Array(x)
       forwardL2(b1, w2, b2, w3, b3, matVec(w1, xArr, b1, True{}))
 
-# ============================================================================
-# Macro-Economy Gating MLP (10 -> 8 -> 2) reusing matVec
-# ============================================================================
+def firstF32(xs: List<&2, F32>) -> F32:
+  match xs:
+    case Nil{}:
+      0.0
+    case Con{v, rest}:
+      v
 
-type MacroNetwork is Type:
-  MacroNetwork{
-    mw1: List<&1, A.F32Array>,
-    mb1: List<&2, F32>,
-    mw2: List<&1, A.F32Array>,
-    mb2: List<&2, F32>
-  }
+def forwardPairScoreAdd(base: F32, res: Network & List<&2, F32>) -> Network & F32:
+  (net2, logits) = res
+  (net2, F32.add(base, firstF32(logits)))
 
-def forwardMacroDone(
-  mw1b: List<&1, A.F32Array>,
-  mb1: List<&2, F32>,
-  mb2: List<&2, F32>,
-  r2: List<&1, A.F32Array> & A.F32Array & List<&2, F32>
-) -> MacroNetwork & List<&2, F32>:
-  (mw2b, h1b, logits) = r2
-  (MacroNetwork{mw1b, mb1, mw2b, mb2}, logits)
-
-def forwardMacroL2(
-  mb1: List<&2, F32>,
-  mw2: List<&1, A.F32Array>,
-  +mb2: List<&2, F32>,
-  r1: List<&1, A.F32Array> & A.F32Array & List<&2, F32>
-) -> MacroNetwork & List<&2, F32>:
-  (mw1b, x1, h1List) = r1
-  h1Arr : A.F32Array = A.from_list(h1List)
-  forwardMacroDone(mw1b, mb1, mb2, matVec(mw2, h1Arr, mb2, False{}))
-
-def forwardMacro(x: List<&2, I32>, mnet: MacroNetwork) -> MacroNetwork & List<&2, F32>:
-  match mnet:
-    case MacroNetwork{mw1, +mb1, mw2, mb2}:
-      xArr : A.F32Array = featuresToF32Array(x)
-      forwardMacroL2(mb1, mw2, mb2, matVec(mw1, xArr, mb1, True{}))
-
-# ============================================================================
-# NaN-Safe Proven Action-Masked Argmax over F32
-# ============================================================================
-
-def maskAt(mask: List<&2, Bool>, idx: Nat) -> Bool:
-  match mask idx:
+def f32At(xs: List<&2, F32>, idx: Nat) -> F32:
+  match xs idx:
     case Nil{} _:
-      False{}
-    case Con{b, rest} 0n:
-      b
-    case Con{b, rest} 1n+p:
-      maskAt(rest, p)
+      0.0
+    case Con{h, t} 0n:
+      h
+    case Con{h, t} 1n+p:
+      f32At(t, p)
 
-def hasLegalPair(logits: List<&2, F32>, mask: List<&2, Bool>) -> Bool:
-  match logits mask:
-    case Nil{} _:
-      False{}
-    case _ Nil{}:
-      False{}
-    case Con{s, lrest} Con{legal, mrest}:
-      match legal:
-        case True{}:
-          True{}
-        case False{}:
-          hasLegalPair(lrest, mrest)
+def baseMacroScoreF(
+  +f0: F32, +f1: F32, +f2: F32, +f3: F32, +f4: F32, +f5: F32,
+  +f6: F32, +f7: F32, +f8: F32, +f9: F32, +f10: F32, +f11: F32,
+  +f12: F32, +f13: F32, +f14: F32, +f15: F32, +f16: F32, +f17: F32,
+  +f18: F32, +f19: F32, +f21: F32
+) -> F32:
+  # 1. DELIVER (f5 > 0.5)
+  delivSc : F32 = F32.add(
+    F32.sub(F32.sub(24.0, F32.mul(f6, 2.0)), F32.mul(f7, 0.3)),
+    Bool.pick(F32, F32.is_gt(f21, 0.5), 4.0, 0.0))
+  # 2. STAY (f5 < -0.5)
+  staySc : F32 = Bool.pick(
+    F32,
+    Bool.and(F32.is_le(f12, 0.16), F32.is_le(f9, 0.13)),
+    10.5,
+    F32.neg(3.0))
+  # 3. CARRYING ENEMY (f2 > 0.5)
+  carryEnSc : F32 = Bool.pick(
+    F32,
+    F32.is_gt(f21, 0.5),
+    21.0,
+    Bool.pick(
+      F32,
+      F32.is_le(f6, 0.13),
+      F32.sub(12.5, F32.mul(f6, 16.0)),
+      F32.sub(4.0, F32.mul(f6, 8.0))))
+  # 4. HIVE SITE (f1 > 0.5)
+  +nHives : F32 = F32.mul(f16, 8.0)
+  +numPlayers : F32 = F32.mul(f18, 6.0)
+  nBees : F32 = F32.mul(f19, 32.0)
+  maxHives : F32 = Bool.pick(F32, F32.is_ge(numPlayers, 3.5), 3.0, 5.0)
+  hiveCutoffP : F32 = Bool.pick(
+    F32,
+    F32.is_ge(numPlayers, 5.5),
+    0.20,
+    Bool.pick(F32, F32.is_ge(numPlayers, 3.5), 0.22, 0.26))
+  minBees : F32 = Bool.pick(
+    F32,
+    F32.is_ge(nHives, 0.5),
+    F32.add(4.0, F32.mul(F32.sub(nHives, 1.0), 5.0)),
+    1.0)
+  canExpand : Bool = Bool.and(
+    F32.is_gt(f15, 0.5),
+    Bool.and(
+      F32.is_lt(nHives, F32.sub(maxHives, 0.1)),
+      Bool.and(F32.is_ge(nBees, F32.sub(minBees, 0.1)), F32.is_lt(f17, hiveCutoffP))))
+  hiveSc : F32 = Bool.pick(
+    F32,
+    canExpand,
+    F32.add(
+      F32.sub(F32.add(18.0, F32.mul(f14, 2.0)), F32.mul(f6, 2.0)),
+      Bool.pick(F32, F32.is_gt(f21, 0.5), 3.0, 0.0)),
+    F32.neg(6.0))
+  # 5. FIELD (f0 > 0.5)
+  isOneFl : Bool = Bool.and(F32.is_gt(f11, 0.5), F32.is_lt(f13, 0.5))
+  fieldSc : F32 = Bool.pick(
+    F32,
+    isOneFl,
+    F32.sub(F32.sub(2.0, F32.mul(f6, 2.0)), F32.mul(f8, 1.0)),
+    F32.add(
+      F32.add(F32.sub(F32.sub(12.0, F32.mul(f6, 4.0)), F32.mul(f8, 1.5)), F32.mul(f10, 1.5)),
+      Bool.pick(F32, F32.is_gt(f21, 0.5), 3.0, 0.0)))
+  # 6. FRONTIER (f4 > 0.5)
+  frontSc : F32 = F32.sub(5.0, F32.mul(f6, 2.0))
+  # 7. EMPTY ENEMY (f3 > 0.5)
+  emptyEnSc : F32 = F32.sub(0.5, F32.mul(f6, 4.0))
+  Bool.pick(
+    F32, F32.is_gt(f5, 0.5), delivSc,
+    Bool.pick(
+      F32, F32.is_lt(f5, F32.neg(0.5)), staySc,
+      Bool.pick(
+        F32, F32.is_gt(f2, 0.5), carryEnSc,
+        Bool.pick(
+          F32, F32.is_gt(f1, 0.5), hiveSc,
+          Bool.pick(
+            F32, F32.is_gt(f0, 0.5), fieldSc,
+            Bool.pick(
+              F32, F32.is_gt(f4, 0.5), frontSc,
+              Bool.pick(F32, F32.is_gt(f3, 0.5), emptyEnSc, 0.0)))))))
+
+def baseMacroScoreList(fs: List<&2, F32>) -> F32:
+  match fs:
+    case Con{f0, Con{f1, Con{f2, Con{f3, Con{f4, Con{f5, Con{f6, Con{f7, Con{f8, Con{f9, Con{f10, Con{f11, Con{f12, Con{f13, Con{f14, Con{f15, Con{f16, Con{f17, Con{f18, Con{f19, Con{f20, Con{f21, rest}}}}}}}}}}}}}}}}}}}}}}:
+      baseMacroScoreF(f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f21)
+    case _:
+      0.0
+
+def baseMacroScore(x: List<&2, I32>) -> F32:
+  baseMacroScoreList(featuresToF32List(x))
+
+def forwardPairScore(+x: List<&2, I32>, net: Network) -> Network & F32:
+  forwardPairScoreAdd(baseMacroScore(x), forward(x, net))
+
+# ============================================================================
+# NaN-Safe F32 Comparison
+# ============================================================================
 
 def f32IsNaN(+x: F32) -> Bool:
   Bool.not(F32.is_eq(x, x))
@@ -297,105 +351,3 @@ def f32Better(+cand: F32, +cur: F32) -> Bool:
       f32IsNaN(cur),
       True{},
       F32.is_gt(cand, cur)))
-
-type BestChoice is Data:
-  BestChoice{idx: Nat, score: F32}
-
-def pickBetterGt(gt: Bool, score: F32, tIdx: Nat, tScore: F32) -> BestChoice:
-  match gt:
-    case True{}:
-      BestChoice{1n+tIdx, tScore}
-    case False{}:
-      BestChoice{0n, score}
-
-def pickBetter(+score: F32, tailRes: Maybe<&2, BestChoice>) -> BestChoice:
-  match tailRes:
-    case None{}:
-      BestChoice{0n, score}
-    case Some{BestChoice{tIdx, +tScore}}:
-      pickBetterGt(f32Better(tScore, score), score, tIdx, tScore)
-
-def shiftBest(tailRes: Maybe<&2, BestChoice>) -> Maybe<&2, BestChoice>:
-  match tailRes:
-    case None{}:
-      None{}
-    case Some{BestChoice{tIdx, tScore}}:
-      Some{BestChoice{1n+tIdx, tScore}}
-
-def maskedArgmaxPair(logits: List<&2, F32>, mask: List<&2, Bool>) -> Maybe<&2, BestChoice>:
-  match logits mask:
-    case Nil{} _:
-      None{}
-    case _ Nil{}:
-      None{}
-    case Con{score, lrest} Con{True{}, mrest}:
-      Some{pickBetter(score, maskedArgmaxPair(lrest, mrest))}
-    case Con{score, lrest} Con{False{}, mrest}:
-      shiftBest(maskedArgmaxPair(lrest, mrest))
-
-def bestChoiceIdx(m: Maybe<&2, BestChoice>) -> Maybe<&2, Nat>:
-  match m:
-    case None{}:
-      None{}
-    case Some{BestChoice{idx, score}}:
-      Some{idx}
-
-def maskedArgmax(logits: List<&2, F32>, mask: List<&2, Bool>) -> Maybe<&2, Nat>:
-  bestChoiceIdx(maskedArgmaxPair(logits, mask))
-
-def collectLegalChoicesGo(logits: List<&2, F32>, mask: List<&2, Bool>, +idx: Nat) -> List<&2, BestChoice>:
-  match logits mask:
-    case Nil{} _:
-      Nil{}
-    case _ Nil{}:
-      Nil{}
-    case Con{score, lrest} Con{True{}, mrest}:
-      Con{BestChoice{idx, score}, collectLegalChoicesGo(lrest, mrest, 1n+idx)}
-    case Con{score, lrest} Con{False{}, mrest}:
-      collectLegalChoicesGo(lrest, mrest, 1n+idx)
-
-def insertBestChoice(item: BestChoice, sorted: List<&2, BestChoice>) -> List<&2, BestChoice>:
-  match item sorted:
-    case item Nil{}:
-      Con{item, Nil{}}
-    case BestChoice{+i1, +s1} Con{BestChoice{+i2, +s2}, +t}:
-      Bool.pick(
-        List<&2, BestChoice>,
-        f32Better(s1, s2),
-        Con{BestChoice{i1, s1}, Con{BestChoice{i2, s2}, t}},
-        Con{BestChoice{i2, s2}, insertBestChoice(BestChoice{i1, s1}, t)})
-
-def sortBestChoices(xs: List<&2, BestChoice>) -> List<&2, BestChoice>:
-  match xs:
-    case Nil{}:
-      Nil{}
-    case Con{h, t}:
-      insertBestChoice(h, sortBestChoices(t))
-
-def bestChoiceIndices(xs: List<&2, BestChoice>) -> List<&2, Nat>:
-  match xs:
-    case Nil{}:
-      Nil{}
-    case Con{BestChoice{idx, score}, t}:
-      Con{idx, bestChoiceIndices(t)}
-
-def rankedMaskedActions(logits: List<&2, F32>, mask: List<&2, Bool>) -> List<&2, Nat>:
-  bestChoiceIndices(sortBestChoices(collectLegalChoicesGo(logits, mask, 0n)))
-
-# Helper predicate for formal laws:
-# Returns True iff result is Some{i} with maskAt(mask, i) == True{}, OR result is None{}.
-def choiceRespectsMask(mask: List<&2, Bool>, res: Maybe<&2, Nat>) -> Bool:
-  match res:
-    case None{}:
-      True{}
-    case Some{idx}:
-      maskAt(mask, idx)
-
-# Helper predicate for completeness:
-# Returns True iff result is Some{i} with maskAt(mask, i) == True{}.
-def choiceIsLegalSome(mask: List<&2, Bool>, res: Maybe<&2, Nat>) -> Bool:
-  match res:
-    case None{}:
-      False{}
-    case Some{idx}:
-      maskAt(mask, idx)
