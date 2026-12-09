@@ -20,13 +20,19 @@ type LoopState is Type:
     done: Bool
   }
 
+type PreCand is Data:
+  PreCand{
+    baseSc: F32,
+    cand: Features.Candidate
+  }
+
 type BeeCands is Data:
   BeeCands{
     beeIdx: Nat,
     beeCoords: Hex.Coords,
     beeCoordStr: String,
     beeHasFlower: Bool,
-    cands: List<&2, Features.Candidate>
+    cands: List<&2, PreCand>
   }
 
 # ============================================================================
@@ -158,18 +164,108 @@ def beeBfsFor(hf: Bool, cm: Map<&2, Maybe<&2, Features.MemCell>>, bc: Hex.Coords
     case True{}:
       Features.emptyU32Map()
     case False{}:
-      Features.bfsFrom(cm, bc, 12n)
+      Features.bfsFrom(cm, bc, 22n)
+
+def countOwnR3(bees: List<&2, Hex.BeeInfo>, +tc: Hex.Coords) -> U32:
+  match bees:
+    case Nil{}:
+      0
+    case Con{Hex.BeeInfo{bc, bcs, hf}, rest}:
+      U32.add(Bool.pick(U32, Nat.is_le(Hex.hexDistance(tc, bc), 3n), 1, 0), countOwnR3(rest, tc))
+
+def countEnemyR3(enemies: List<&2, Features.EnemyBeeInfo>, +tc: Hex.Coords) -> U32:
+  match enemies:
+    case Nil{}:
+      0
+    case Con{Features.EnemyBeeInfo{ec, ecs, hf}, rest}:
+      U32.add(Bool.pick(U32, Nat.is_le(Hex.hexDistance(tc, ec), 3n), 1, 0), countEnemyR3(rest, tc))
+
+def outnumberedPenCheck(
+  check: Bool,
+  +tc: Hex.Coords,
+  myBees: List<&2, Hex.BeeInfo>,
+  eBees: List<&2, Features.EnemyBeeInfo>
+) -> F32:
+  match check:
+    case False{}:
+      0.0
+    case True{}:
+      Bool.pick(F32, U32.is_lt(countOwnR3(myBees, tc), countEnemyR3(eBees, tc)), 4.0, 0.0)
+
+def outnumberedFarPen(
+  kind: Features.TargetKind,
+  +tc: Hex.Coords,
+  numPlayers: U32,
+  dHive: Map<&2, U32>,
+  myBees: List<&2, Hex.BeeInfo>,
+  eBees: List<&2, Features.EnemyBeeInfo>
+) -> F32:
+  match kind:
+    case Features.TargetField{}:
+      outnumberedPenCheck(
+        Bool.and(U32.is_ge(numPlayers, 4), U32.is_gt(Features.lookupU32(dHive, Hex.coordsKey(tc), 999), 4)),
+        tc,
+        myBees,
+        eBees)
+    case _:
+      0.0
+
+def insertPreCandBranch(
+  better: Bool,
+  item: PreCand,
+  h: PreCand,
+  t: List<&2, PreCand>,
+  tail: Nat -> List<&2, PreCand>
+) -> List<&2, PreCand>:
+  match better:
+    case True{}:
+      Con{item, Con{h, t}}
+    case False{}:
+      Con{h, tail(0n)}
+
+def insertPreCand(xs: List<&2, PreCand>, item: PreCand) -> List<&2, PreCand>:
+  match xs item:
+    case Nil{} it:
+      Con{it, Nil{}}
+    case Con{PreCand{+hs, hc}, +t} PreCand{+isc, +ic}:
+      insertPreCandBranch(Policy.f32Better(isc, hs), PreCand{isc, ic}, PreCand{hs, hc}, t, u => insertPreCand(t, PreCand{isc, ic}))
+
+def takePreCands(n: Nat, xs: List<&2, PreCand>) -> List<&2, PreCand>:
+  match n xs:
+    case 0n _:
+      Nil{}
+    case 1n+p Nil{}:
+      Nil{}
+    case 1n+p Con{h, t}:
+      Con{h, takePreCands(p, t)}
+
+def sortPreCands(
+  xs: List<&2, Features.Candidate>,
+  +numPlayers: U32,
+  +dHive: Map<&2, U32>,
+  +myBees: List<&2, Hex.BeeInfo>,
+  +eBees: List<&2, Features.EnemyBeeInfo>,
+  acc: List<&2, PreCand>
+) -> List<&2, PreCand>:
+  match xs:
+    case Nil{}:
+      acc
+    case Con{Features.Candidate{+k, +tc, ts, +feats, cap}, rest}:
+      pen : F32 = outnumberedFarPen(k, tc, numPlayers, dHive, myBees, eBees)
+      sc : F32 = F32.sub(Policy.baseMacroScore(feats), pen)
+      sortPreCands(rest, numPlayers, dHive, myBees, eBees, insertPreCand(acc, PreCand{sc, Features.Candidate{k, tc, ts, feats, cap}}))
 
 def prepBeePure(
   beeIdx: Nat,
-  state: Hex.FullGameState,
+  +state: Hex.FullGameState,
   +td: Features.TurnData,
   +bee: Hex.BeeInfo
 ) -> BeeCands:
-  match td bee:
-    case Features.TurnData{Features.FieldMem{cm, kf, kw}, dHive, liv, front, hs, eb, oh, ob, ebm, ea, ef, al, nl, nh} Hex.BeeInfo{+bc, bcs, +hf}:
+  match state td bee:
+    case Hex.FullGameState{turn, mt, bc0, hc0, wc0, numPlayers, mp, mr, hm, cells, myBees, myHives} Features.TurnData{Features.FieldMem{cm, kf, kw}, dHive, liv, front, hs, eb, oh, ob, ebm, ea, ef, al, nl, nh} Hex.BeeInfo{+bc, bcs, +hf}:
       beeBFS : Map<&2, U32> = beeBfsFor(hf, cm, bc)
-      cands : List<&2, Features.Candidate> = Features.generateCandidates(state, td, bee, beeBFS)
+      rawCands : List<&2, Features.Candidate> = Features.generateCandidates(state, td, bee, beeBFS)
+      cands : List<&2, PreCand> = takePreCands(5n, sortPreCands(rawCands, numPlayers, dHive, myBees, eb, Nil{}))
       BeeCands{beeIdx, bc, bcs, hf, cands}
 
 def prepBee(beeIdx: Nat, state: Hex.FullGameState, td: Features.TurnData, bee: Hex.BeeInfo) -> IO(BeeCands):
@@ -213,8 +309,8 @@ def scoreCandStep(
   (net2, sc) = res
   tail(net2, Con{Assign.ScoredPair{beeIdx, beeCoords, beeCoordStr, beeHasFlower, cand, sc}, acc})
 
-def scoreCandsForBee(
-  cands: List<&2, Features.Candidate>,
+def scoreCandsBaseOnly(
+  cands: List<&2, PreCand>,
   +beeIdx: Nat,
   +beeCoords: Hex.Coords,
   +beeCoordStr: String,
@@ -225,18 +321,47 @@ def scoreCandsForBee(
   match cands:
     case Nil{}:
       (net, acc)
-    case Con{+cand, rest}:
+    case Con{PreCand{sc, cand}, rest}:
+      scoreCandsBaseOnly(rest, beeIdx, beeCoords, beeCoordStr, beeHasFlower, net, Con{Assign.ScoredPair{beeIdx, beeCoords, beeCoordStr, beeHasFlower, cand, sc}, acc})
+
+def scoreCandsWithNet(
+  cands: List<&2, PreCand>,
+  +beeIdx: Nat,
+  +beeCoords: Hex.Coords,
+  +beeCoordStr: String,
+  net: Policy.Network,
+  acc: List<&2, Assign.ScoredPair>
+) -> Policy.Network & List<&2, Assign.ScoredPair>:
+  match cands:
+    case Nil{}:
+      (net, acc)
+    case Con{PreCand{baseSc, +cand}, rest}:
       match cand:
         case Features.Candidate{kind, tc, tstr, feats, cap}:
           scoreCandStep(
-            Policy.forwardPairScore(feats, net),
+            Policy.forwardPairScoreAdd(baseSc, Policy.forward(feats, net)),
             beeIdx,
             beeCoords,
             beeCoordStr,
-            beeHasFlower,
+            False{},
             cand,
             acc,
-            net2 => acc2 => scoreCandsForBee(rest, beeIdx, beeCoords, beeCoordStr, beeHasFlower, net2, acc2))
+            net2 => acc2 => scoreCandsWithNet(rest, beeIdx, beeCoords, beeCoordStr, net2, acc2))
+
+def scoreCandsForBee(
+  cands: List<&2, PreCand>,
+  +beeIdx: Nat,
+  +beeCoords: Hex.Coords,
+  +beeCoordStr: String,
+  +beeHasFlower: Bool,
+  net: Policy.Network,
+  acc: List<&2, Assign.ScoredPair>
+) -> Policy.Network & List<&2, Assign.ScoredPair>:
+  match beeHasFlower:
+    case True{}:
+      scoreCandsBaseOnly(cands, beeIdx, beeCoords, beeCoordStr, True{}, net, acc)
+    case False{}:
+      scoreCandsWithNet(cands, beeIdx, beeCoords, beeCoordStr, net, acc)
 
 def scoreAllBeesStep(
   res: Policy.Network & List<&2, Assign.ScoredPair>,

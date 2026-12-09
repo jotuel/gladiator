@@ -731,7 +731,7 @@ def getOrComputeBfsGot(
     case Some{dmap}:
       (cache2, dmap)
     case None{}:
-      +dmap : Map<&2, U32> = Features.bfsFrom(memCells, targetCoords, 12n)
+      +dmap : Map<&2, U32> = Features.bfsFrom(memCells, targetCoords, 22n)
       (Map.set(&2, Maybe<&2, Map<&2, U32>>, cache2, targetStr, Some{dmap}), dmap)
 
 def getOrComputeBfsPair(
@@ -754,7 +754,7 @@ def getOrComputeTargetBfs(
 def considerMoveDir(
   blocked: Bool,
   d: Hex.Direction,
-  nc: Hex.Coords,
+  +nc: Hex.Coords,
   +nstr: String,
   targetCoords: Hex.Coords,
   tBFS: Map<&2, U32>,
@@ -768,7 +768,7 @@ def considerMoveDir(
     case True{} b:
       b
     case False{} BestStep{found, bDir, bNb, +bScoreD, bRawD, +bHex}:
-      +rawD : U32 = Features.lookupU32(tBFS, nstr, 999)
+      +rawD : U32 = Features.lookupU32(tBFS, Hex.coordsKey(nc), 999)
       +allowed : Bool = Bool.pick(
         Bool,
         allowDetour,
@@ -812,7 +812,7 @@ def pickBestMoveStep(
       +nc : Hex.Coords = Hex.step(beeCoords, d)
       +nstr : String = Hex.coordsShow(nc)
       blocked : Bool = Bool.or(
-        Features.isBlockedKey(memCells, nstr),
+        Features.isBlockedKey(memCells, Hex.coordsKey(nc)),
         Features.lookupBool(occupied, nstr))
       best2 : BestStep = considerMoveDir(blocked, d, nc, nstr, targetCoords, tBFS, curD, allowDetour, hasFlower, enemyAdjMap, best)
       pickBestMoveStep(rest, beeCoords, targetCoords, memCells, occupied, tBFS, curD, allowDetour, hasFlower, enemyAdjMap, best2)
@@ -867,7 +867,7 @@ def moveOneWithBfs(
   match mr:
     case MoveReq{bi, +bc, +bs, +hf, +tc, ts, prio}:
       (cache2, +tBFS) = cachePair
-      +curD : U32 = Features.lookupU32(tBFS, bs, 999)
+      +curD : U32 = Features.lookupU32(tBFS, Hex.coordsKey(bc), 999)
       best : BestStep = pickBestMoveStep(Features.allDirs(), bc, tc, memCells, occupied, tBFS, curD, allowDetour, hf, enemyAdjMap, BestStep{False{}, Hex.DirE{}, "", 9999, 9999, 999})
       applyBestMoveStep(best, MoveReq{bi, bc, bs, hf, tc, ts, prio}, allowDetour, curD, occupied, cache2, orders, rem)
 
@@ -979,7 +979,7 @@ def pickBestSpawnForHive(
       +nc : Hex.Coords = Hex.step(hc, d)
       +nstr : String = Hex.coordsShow(nc)
       blocked : Bool = Bool.or(
-        Features.isBlockedKey(memCells, nstr),
+        Features.isBlockedKey(memCells, Hex.coordsKey(nc)),
         Features.lookupBool(occupied, nstr))
       best2 : BestSpawn = considerSpawnDir(blocked, d, nc, nstr, hstr, estFlowersMap, ownBeeMap, best)
       pickBestSpawnForHive(rest, hc, hstr, memCells, occupied, estFlowersMap, ownBeeMap, best2)
@@ -1080,13 +1080,14 @@ def blitzMacroShouldSpawn(
   +hiveCost: U32,
   beeCost: U32
 ) -> Bool:
-  +tb0 : U32 = Bool.pick(U32, U32.is_ge(numPlayers, 6), 18, Bool.pick(U32, U32.is_ge(numPlayers, 4), 22, 32))
+  +isMulti : Bool = U32.is_ge(numPlayers, 4)
+  +tb0 : U32 = Bool.pick(U32, U32.is_ge(numPlayers, 6), 18, Bool.pick(U32, isMulti, 22, 32))
   fieldCap : U32 = U32.max(12, U32.add(numLiv, 6))
   targetBees : U32 = Bool.pick(U32, Bool.and(U32.is_gt(numLiv, 0), U32.is_gt(turn, 100)), U32.min(tb0, fieldCap), tb0)
-  sc0 : U32 = Bool.pick(U32, U32.is_ge(numPlayers, 6), 200, Bool.pick(U32, U32.is_ge(numPlayers, 4), 220, 280))
+  sc0 : U32 = Bool.pick(U32, U32.is_ge(numPlayers, 6), 200, Bool.pick(U32, isMulti, 220, 280))
   spawnCutoff : U32 = Bool.pick(U32, U32.is_lt(mt, 600), U32.div(mt, 3), sc0)
-  maxHives : U32 = Bool.pick(U32, U32.is_ge(numPlayers, 4), 3, 5)
-  hc0 : U32 = Bool.pick(U32, U32.is_ge(numPlayers, 6), 200, Bool.pick(U32, U32.is_ge(numPlayers, 4), 220, 260))
+  maxHives : U32 = Bool.pick(U32, isMulti, 3, 5)
+  hc0 : U32 = Bool.pick(U32, U32.is_ge(numPlayers, 6), 200, Bool.pick(U32, isMulti, 220, 260))
   hiveCutoff : U32 = Bool.pick(U32, U32.is_lt(mt, 600), U32.div(mt, 3), hc0)
   canSpawnTurn : Bool = Bool.or(
     U32.is_lt(turn, spawnCutoff),

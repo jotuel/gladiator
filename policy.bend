@@ -231,15 +231,6 @@ def forwardPairScoreAdd(base: F32, res: Network & List<&2, F32>) -> Network & F3
   (net2, logits) = res
   (net2, F32.add(base, firstF32(logits)))
 
-def f32At(xs: List<&2, F32>, idx: Nat) -> F32:
-  match xs idx:
-    case Nil{} _:
-      0.0
-    case Con{h, t} 0n:
-      h
-    case Con{h, t} 1n+p:
-      f32At(t, p)
-
 def baseMacroScoreF(
   +f0: F32, +f1: F32, +f2: F32, +f3: F32, +f4: F32, +f5: F32,
   +f6: F32, +f7: F32, +f8: F32, +f9: F32, +f10: F32, +f11: F32,
@@ -270,12 +261,13 @@ def baseMacroScoreF(
   +nHives : F32 = F32.mul(f16, 8.0)
   +numPlayers : F32 = F32.mul(f18, 6.0)
   nBees : F32 = F32.mul(f19, 32.0)
-  maxHives : F32 = Bool.pick(F32, F32.is_ge(numPlayers, 3.5), 3.0, 5.0)
+  +isMulti : Bool = F32.is_ge(numPlayers, 3.5)
+  maxHives : F32 = Bool.pick(F32, isMulti, 3.0, 5.0)
   hiveCutoffP : F32 = Bool.pick(
     F32,
     F32.is_ge(numPlayers, 5.5),
     0.20,
-    Bool.pick(F32, F32.is_ge(numPlayers, 3.5), 0.22, 0.26))
+    Bool.pick(F32, isMulti, 0.22, 0.26))
   minBees : F32 = Bool.pick(
     F32,
     F32.is_ge(nHives, 0.5),
@@ -329,9 +321,6 @@ def baseMacroScoreList(fs: List<&2, F32>) -> F32:
 
 def baseMacroScore(x: List<&2, I32>) -> F32:
   baseMacroScoreList(featuresToF32List(x))
-
-def forwardPairScore(+x: List<&2, I32>, net: Network) -> Network & F32:
-  forwardPairScoreAdd(baseMacroScore(x), forward(x, net))
 
 # ============================================================================
 # NaN-Safe F32 Comparison

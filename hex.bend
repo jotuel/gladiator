@@ -181,6 +181,18 @@ def coordsShow(c: Coords) -> String:
     case Coords{r, q}:
       intShow(r) ++ "," ++ intShow(q)
 
+def intToKeyU32(x: Int) -> U32:
+  match x:
+    case Pos{n}:
+      U32.add(128, U32.from_nat(n))
+    case Neg{n}:
+      U32.sub(127, U32.from_nat(n))
+
+def coordsKey(c: Coords) -> String:
+  match c:
+    case Coords{r, q}:
+      SCon{Chr{intToKeyU32(r)}, SCon{Chr{intToKeyU32(q)}, SNil{}}}
+
 def coordsFromPair(mr: Maybe<&2, Int>, mc: Maybe<&2, Int>) -> Maybe<&2, Coords>:
   match mr:
     case None{}:

@@ -213,10 +213,11 @@ def isBlockedKey(m: Map<&2, Maybe<&2, MemCell>>, k: String) -> Bool:
 def updateOneMemCell(mem: FieldMem, cell: Hex.HexCell, turn: U32) -> FieldMem:
   match mem cell:
     case FieldMem{+cm, +kf, +kw} Hex.HexCell{+c, +cs, +terrain, flowers, entKind, entPlayer, hasFlower}:
-      +isNew : Bool = isMemNone(lookupMem(cm, cs))
+      +ck : String = Hex.coordsKey(c)
+      +isNew : Bool = isMemNone(lookupMem(cm, ck))
       sb : Bool = isStaticBlockEnt(entKind)
       mc : MemCell = MemCell{c, cs, terrain, flowers, turn, sb, False{}}
-      cm2 : Map<&2, Maybe<&2, MemCell>> = Map.set(&2, Maybe<&2, MemCell>, cm, cs, Some{mc})
+      cm2 : Map<&2, Maybe<&2, MemCell>> = Map.set(&2, Maybe<&2, MemCell>, cm, ck, Some{mc})
       kf2 : List<&2, Hex.Coords> = Bool.pick(List<&2, Hex.Coords>, Bool.and(isNew, isFieldTerrain(terrain)), Con{c, kf}, kf)
       kw2 : List<&2, Hex.Coords> = Bool.pick(List<&2, Hex.Coords>, Bool.and(isNew, Hex.isTerrainWalkable(terrain)), Con{c, kw}, kw)
       FieldMem{cm2, kf2, kw2}
@@ -255,13 +256,27 @@ def markOffMapDirs(
     case Con{d, rest}:
       +nb : Hex.Coords = Hex.step(c, d)
       +nbStr : String = Hex.coordsShow(nb)
+      nbKey : String = Hex.coordsKey(nb)
       missing : Bool = isHexCellNone(Hex.lookupCell(hexMap, nbStr))
       cm2 : Map<&2, Maybe<&2, MemCell>> = Bool.pick(
         Map<&2, Maybe<&2, MemCell>>,
         missing,
-        Map.set(&2, Maybe<&2, MemCell>, cm, nbStr, Some{MemCell{nb, nbStr, Hex.TerrainRock{}, 0, turn, True{}, True{}}}),
+        Map.set(&2, Maybe<&2, MemCell>, cm, nbKey, Some{MemCell{nb, nbStr, Hex.TerrainRock{}, 0, turn, True{}, True{}}}),
         cm)
       markOffMapDirs(rest, c, hexMap, turn, cm2)
+
+def markOffMapIf(
+  near: Bool,
+  c: Hex.Coords,
+  hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
+  turn: U32,
+  cm: Map<&2, Maybe<&2, MemCell>>
+) -> Map<&2, Maybe<&2, MemCell>>:
+  match near:
+    case True{}:
+      markOffMapDirs(allDirs(), c, hexMap, turn, cm)
+    case False{}:
+      cm
 
 def markOffMapCells(
   cells: List<&2, Hex.HexCell>,
@@ -269,18 +284,14 @@ def markOffMapCells(
   +myBees: List<&2, Hex.BeeInfo>,
   +myHives: List<&2, Hex.HiveInfo>,
   +turn: U32,
-  +cm: Map<&2, Maybe<&2, MemCell>>
+  cm: Map<&2, Maybe<&2, MemCell>>
 ) -> Map<&2, Maybe<&2, MemCell>>:
   match cells:
     case Nil{}:
       cm
     case Con{Hex.HexCell{+c, cs, t, fl, ek, ep, hf}, rest}:
       near : Bool = Bool.or(isNearOwnBees(myBees, c), isNearOwnHives(myHives, c))
-      cm2 : Map<&2, Maybe<&2, MemCell>> = Bool.pick(
-        Map<&2, Maybe<&2, MemCell>>,
-        near,
-        markOffMapDirs(allDirs(), c, hexMap, turn, cm),
-        cm)
+      cm2 : Map<&2, Maybe<&2, MemCell>> = markOffMapIf(near, c, hexMap, turn, cm)
       markOffMapCells(rest, hexMap, myBees, myHives, turn, cm2)
 
 def markOffMapFieldMem(
@@ -404,6 +415,13 @@ def incAdjLivDirs(
       prev : U32 = lookupU32(m, nbStr, 0)
       incAdjLivDirs(rest, c, Map.set(&2, U32, m, nbStr, U32.add(prev, 1)))
 
+def incAdjLivIf(isLiv: Bool, c: Hex.Coords, alMap: Map<&2, U32>) -> Map<&2, U32>:
+  match isLiv:
+    case True{}:
+      incAdjLivDirs(allDirs(), c, alMap)
+    case False{}:
+      alMap
+
 def scanFieldsGo(
   knownFields: List<&2, Hex.Coords>,
   +hexMap: Map<&2, Maybe<&2, Hex.HexCell>>,
@@ -414,12 +432,13 @@ def scanFieldsGo(
   match knownFields acc:
     case Nil{} a:
       a
-    case Con{+c, rest} FieldScan{efMap, +alMap, +liv, +numLiv}:
+    case Con{+c, rest} FieldScan{efMap, alMap, +liv, +numLiv}:
       +cs : String = Hex.coordsShow(c)
-      +fl : U32 = estFlowersFor(Hex.lookupCell(hexMap, cs), lookupMem(memCells, cs), turn)
+      ck : String = Hex.coordsKey(c)
+      +fl : U32 = estFlowersFor(Hex.lookupCell(hexMap, cs), lookupMem(memCells, ck), turn)
       efMap2 : Map<&2, U32> = Map.set(&2, U32, efMap, cs, fl)
       +isLiv : Bool = U32.is_gt(fl, 0)
-      alMap2 : Map<&2, U32> = Bool.pick(Map<&2, U32>, isLiv, incAdjLivDirs(allDirs(), c, alMap), alMap)
+      alMap2 : Map<&2, U32> = incAdjLivIf(isLiv, c, alMap)
       liv2 : List<&2, Hex.Coords> = Bool.pick(List<&2, Hex.Coords>, isLiv, Con{c, liv}, liv)
       numLiv2 : U32 = Bool.pick(U32, isLiv, U32.add(numLiv, 1), numLiv)
       scanFieldsGo(rest, hexMap, memCells, turn, FieldScan{efMap2, alMap2, liv2, numLiv2})
@@ -433,8 +452,8 @@ def hasUnknownNeighbor(
     case Nil{}:
       False{}
     case Con{d, rest}:
-      nbStr : String = Hex.coordsShow(Hex.step(c, d))
-      Bool.or(isMemNone(lookupMem(memCells, nbStr)), hasUnknownNeighbor(rest, c, memCells))
+      nbKey : String = Hex.coordsKey(Hex.step(c, d))
+      Bool.or(isMemNone(lookupMem(memCells, nbKey)), hasUnknownNeighbor(rest, c, memCells))
 
 def isMemWalkableNotBlocked(m: Maybe<&2, MemCell>) -> Bool:
   match m:
@@ -452,9 +471,9 @@ def collectFrontiersGo(
     case Nil{}:
       acc
     case Con{+c, rest}:
-      +cs : String = Hex.coordsShow(c)
+      ck : String = Hex.coordsKey(c)
       ok : Bool = Bool.and(
-        isMemWalkableNotBlocked(lookupMem(memCells, cs)),
+        isMemWalkableNotBlocked(lookupMem(memCells, ck)),
         hasUnknownNeighbor(allDirs(), c, memCells))
       acc2 : List<&2, Hex.Coords> = Bool.pick(List<&2, Hex.Coords>, ok, Con{c, acc}, acc)
       collectFrontiersGo(rest, memCells, acc2)
@@ -463,8 +482,7 @@ def collectFrontiersGo(
 # BFS Engine (never blocks bees; records dist to blocked cells like own hives)
 # ============================================================================
 
-def bfsExpandNeighbor(
-  already: Bool,
+def bfsExpandMem(
   mmem: Maybe<&2, MemCell>,
   dists: Map<&2, U32>,
   key: String,
@@ -472,32 +490,43 @@ def bfsExpandNeighbor(
   nextDepth: U32,
   +nextQ: List<&2, Hex.Coords>
 ) -> BfsState:
+  match mmem:
+    case None{}:
+      BfsState{dists, nextQ}
+    case Some{mc}:
+      dists2 : Map<&2, U32> = Map.set(&2, U32, dists, key, nextDepth)
+      nextQ2 : List<&2, Hex.Coords> = Bool.pick(
+        List<&2, Hex.Coords>,
+        isMemCellBlocked(mc),
+        nextQ,
+        Con{nxt, nextQ})
+      BfsState{dists2, nextQ2}
+
+def bfsExpandNeighbor(
+  already: Bool,
+  memCells: Map<&2, Maybe<&2, MemCell>>,
+  dists: Map<&2, U32>,
+  +key: String,
+  nxt: Hex.Coords,
+  nextDepth: U32,
+  nextQ: List<&2, Hex.Coords>
+) -> BfsState:
   match already:
     case True{}:
       BfsState{dists, nextQ}
     case False{}:
-      match mmem:
-        case None{}:
-          BfsState{dists, nextQ}
-        case Some{mc}:
-          dists2 : Map<&2, U32> = Map.set(&2, U32, dists, key, nextDepth)
-          nextQ2 : List<&2, Hex.Coords> = Bool.pick(
-            List<&2, Hex.Coords>,
-            isMemCellBlocked(mc),
-            nextQ,
-            Con{nxt, nextQ})
-          BfsState{dists2, nextQ2}
+      bfsExpandMem(lookupMem(memCells, key), dists, key, nxt, nextDepth, nextQ)
 
 def bfsExpandGet(
   pair: Map<&2, U32> & U32,
-  +key: String,
+  key: String,
   nxt: Hex.Coords,
   nextDepth: U32,
   memCells: Map<&2, Maybe<&2, MemCell>>,
   nextQ: List<&2, Hex.Coords>
 ) -> BfsState:
   (dists2, prev) = pair
-  bfsExpandNeighbor(U32.is_lt(prev, 999), lookupMem(memCells, key), dists2, key, nxt, nextDepth, nextQ)
+  bfsExpandNeighbor(U32.is_lt(prev, 999), memCells, dists2, key, nxt, nextDepth, nextQ)
 
 def bfsStepDirs(
   dirs: List<&2, Hex.Direction>,
@@ -511,7 +540,7 @@ def bfsStepDirs(
       s
     case Con{d, rest} BfsState{dists, nq}:
       +nxt : Hex.Coords = Hex.step(cur, d)
-      +key : String = Hex.coordsShow(nxt)
+      +key : String = Hex.coordsKey(nxt)
       st2 : BfsState = bfsExpandGet(Map.get(U32, 999, dists, key), key, nxt, nextDepth, memCells, nq)
       bfsStepDirs(rest, cur, nextDepth, memCells, st2)
 
@@ -550,15 +579,15 @@ def seedHiveBfs(
   match hives:
     case Nil{}:
       BfsState{dists, q}
-    case Con{Hex.HiveInfo{c, cs}, rest}:
-      seedHiveBfs(rest, Map.set(&2, U32, dists, cs, 0), Con{c, q})
+    case Con{Hex.HiveInfo{+c, cs}, rest}:
+      seedHiveBfs(rest, Map.set(&2, U32, dists, Hex.coordsKey(c), 0), Con{c, q})
 
 def computeDHive(hives: List<&2, Hex.HiveInfo>, memCells: Map<&2, Maybe<&2, MemCell>>) -> Map<&2, U32>:
-  bfsLoop(20n, seedHiveBfs(hives, emptyU32Map(), Nil{}), 0, memCells)
+  bfsLoop(24n, seedHiveBfs(hives, emptyU32Map(), Nil{}), 0, memCells)
 
 def bfsFrom(memCells: Map<&2, Maybe<&2, MemCell>>, +start: Hex.Coords, maxDepth: Nat) -> Map<&2, U32>:
-  startStr : String = Hex.coordsShow(start)
-  dists0 : Map<&2, U32> = Map.set(&2, U32, emptyU32Map(), startStr, 0)
+  startKey : String = Hex.coordsKey(start)
+  dists0 : Map<&2, U32> = Map.set(&2, U32, emptyU32Map(), startKey, 0)
   bfsLoop(maxDepth, BfsState{dists0, Con{start, Nil{}}}, 0, memCells)
 
 # ============================================================================
@@ -651,8 +680,9 @@ def collectHiveSitesGo(
       (takeHiveSites(24n, acc), cnt)
     case Con{+c, rest}:
       +cs : String = Hex.coordsShow(c)
+      +ck : String = Hex.coordsKey(c)
       +al : U32 = lookupU32(adjLivMap, cs, 0)
-      +dh : U32 = lookupU32(dHive, cs, 999)
+      +dh : U32 = lookupU32(dHive, ck, 999)
       +ef : U32 = lookupU32(estFlowersMap, cs, 0)
       ok : Bool = Bool.and(
         U32.is_gt(al, 0),
@@ -660,7 +690,7 @@ def collectHiveSitesGo(
           U32.is_ge(dh, 3),
           Bool.and(
             Bool.not(lookupBool(enemyAdjMap, cs)),
-            isEligibleHiveSiteMem(lookupMem(memCells, cs), ef))))
+            isEligibleHiveSiteMem(lookupMem(memCells, ck), ef))))
       collectHiveSitesNext(
         collectHiveSiteStep(ok, c, cs, al, dh, liv, acc, cnt),
         a2 => c2 => collectHiveSitesGo(rest, memCells, adjLivMap, estFlowersMap, dHive, enemyAdjMap, liv, a2, c2))
@@ -788,102 +818,106 @@ def computeIsOnTarget(
     case _:
       sameCell
 
-def buildPairFeatures(
+type PairDists is Data:
+  PairDists{
+    rawHexD: U32,
+    bfsD: U32,
+    hexD: U32,
+    tHiveD: U32,
+    bHiveD: U32
+  }
+
+def computePairDists(
+  +bc: Hex.Coords,
+  +target: Hex.Coords,
+  kind: TargetKind,
+  +hasFlower: Bool,
+  +isDelivHive: Bool,
+  beeBFS: Map<&2, U32>,
+  +dHive: Map<&2, U32>
+) -> PairDists:
+  +tkey : String = Hex.coordsKey(target)
+  +bkey : String = Hex.coordsKey(bc)
+  +rawHexD : U32 = U32.from_nat(Hex.hexDistance(bc, target))
+  +rawBfsD0 : U32 = lookupU32(beeBFS, tkey, 999)
+  +rawBHive : U32 = lookupU32(dHive, bkey, 999)
+  +rawTHive : U32 = lookupU32(dHive, tkey, 999)
+  +rawBfsD : U32 = Bool.pick(
+    U32,
+    Bool.and(hasFlower, U32.is_ge(rawBfsD0, 999)),
+    Bool.pick(U32, isDelivHive, U32.max(rawBHive, rawHexD), rawHexD),
+    rawBfsD0)
+  +isEnAdj : Bool = Bool.and(isEnemyTargetKind(kind), Bool.and(U32.is_gt(rawBfsD, 0), U32.is_lt(rawBfsD, 999)))
+  +adjStepBfs : Bool = Bool.or(Bool.and(isDelivHive, Bool.and(U32.is_gt(rawBfsD, 0), U32.is_lt(rawBfsD, 999))), isEnAdj)
+  +adjStepHex : Bool = Bool.or(isDelivHive, isEnAdj)
+  +bfsD1 : U32 = Bool.pick(U32, adjStepBfs, decIfPos(rawBfsD), rawBfsD)
+  bfsD : U32 = Bool.pick(U32, U32.is_ge(bfsD1, 999), 32, U32.min(bfsD1, 32))
+  hexD : U32 = U32.min(Bool.pick(U32, adjStepHex, decIfPos(rawHexD), rawHexD), 32)
+  tHiveD : U32 = Bool.pick(U32, U32.is_ge(rawTHive, 999), 32, U32.min(rawTHive, 32))
+  bHiveD : U32 = Bool.pick(U32, U32.is_ge(rawBHive, 999), 32, U32.min(rawBHive, 32))
+  PairDists{rawHexD, bfsD, hexD, tHiveD, bHiveD}
+
+def buildPairFeaturesDists(
+  pd: PairDists,
   state: Hex.FullGameState,
   td: TurnData,
   bee: Hex.BeeInfo,
+  +kind: TargetKind,
+  +targetStr: String,
+  isOwnHive: Bool
+) -> List<&2, Policy.I32>:
+  match pd state td bee:
+    case PairDists{rawHexD, bfsD, hexD, tHiveD, bHiveD} Hex.FullGameState{+turn, +maxTurns, beeCost, +hiveCost, wallCost, numPlayers, myPlayer, +myResources, hexMap, cells, myBees, myHives} TurnData{fmem, dHive, liv, front, hs, eb, ownHiveMap, ownBeeMap, ebm, enemyAdjMap, estFlowersMap, adjLivMap, numLiv, numHs} Hex.BeeInfo{bc, bcs, +hasFlower}:
+      +estFl : U32 = lookupU32(estFlowersMap, targetStr, 0)
+      +remRegrow : U32 = U32.mod(turn, 40)
+      turnsToRegrow : U32 = Bool.pick(U32, U32.is_zero(remRegrow), 0, U32.sub(40, remRegrow))
+      +mt : U32 = Bool.pick(U32, U32.is_zero(maxTurns), 1000, maxTurns)
+      hc : U32 = Bool.pick(U32, U32.is_zero(hiveCost), 16, hiveCost)
+      numHives : U32 = U32.from_nat(List.length(&2, Hex.HiveInfo, myHives))
+      numBees : U32 = U32.from_nat(List.length(&2, Hex.BeeInfo, myBees))
+      isOn : Bool = computeIsOnTarget(kind, hasFlower, isOwnHive, rawHexD, String.eq(bcs, targetStr))
+      [
+        kindFlag(kind, 0n),
+        kindFlag(kind, 1n),
+        kindFlag(kind, 2n),
+        kindFlag(kind, 3n),
+        kindFlag(kind, 4n),
+        deliverStayFlag(kind, hasFlower),
+        Policy.i32Pos(U32.mul(bfsD, 64)),
+        Policy.i32Pos(U32.mul(hexD, 64)),
+        Policy.i32Pos(U32.mul(tHiveD, 64)),
+        Policy.i32Pos(U32.mul(bHiveD, 64)),
+        Policy.i32Pos(U32.mul(estFl, 128)),
+        boolToQ10(U32.is_eq(estFl, 1)),
+        q10Div(turnsToRegrow, 40),
+        boolToQ10(isCashoutTurn(turn, mt)),
+        q10Div(lookupU32(adjLivMap, targetStr, 0), 6),
+        boolToQ10(U32.is_ge(myResources, hc)),
+        Policy.i32Pos(U32.mul(numHives, 128)),
+        q10Div(turn, mt),
+        q10Div(numPlayers, 6),
+        Policy.i32Pos(U32.mul(numBees, 32)),
+        Policy.i32Pos(U32.mul(U32.min(myResources, 64), 32)),
+        boolToQ10(isOn),
+        q10Div(adjFriendlyBeesCount(allDirs(), bc, ownBeeMap), 6),
+        boolToQ10(lookupBool(enemyAdjMap, targetStr))
+      ]
+
+def buildPairFeatures(
+  state: Hex.FullGameState,
+  +td: TurnData,
+  +bee: Hex.BeeInfo,
   +kind: TargetKind,
   target: Hex.Coords,
   +targetStr: String,
   beeBFS: Map<&2, U32>
 ) -> List<&2, Policy.I32>:
-  match state td bee:
-    case Hex.FullGameState{+turn, +maxTurns, beeCost, +hiveCost, wallCost, +numPlayers, myPlayer, +myResources, hexMap, cells, myBees, myHives} TurnData{fmem, +dHive, liv, front, hs, eb, +ownHiveMap, +ownBeeMap, ebm, +enemyAdjMap, +estFlowersMap, +adjLivMap, numLiv, numHs} Hex.BeeInfo{+bc, +bcs, +hasFlower}:
-      +rawHexD : U32 = U32.from_nat(Hex.hexDistance(bc, target))
+  match td bee:
+    case TurnData{fmem, dHive, liv, front, hs, eb, ownHiveMap, ob, ebm, ea, ef, al, nl, nh} Hex.BeeInfo{bc, bcs, +hasFlower}:
       +isOwnHive : Bool = lookupBool(ownHiveMap, targetStr)
-      +isDelivHive : Bool = Bool.and(isDeliverTargetKind(kind), Bool.and(hasFlower, isOwnHive))
-      +rawBfsD0 : U32 = lookupU32(beeBFS, targetStr, 999)
-      +rawBfsD : U32 = Bool.pick(
-        U32,
-        Bool.and(hasFlower, U32.is_ge(rawBfsD0, 999)),
-        Bool.pick(
-          U32,
-          isDelivHive,
-          U32.max(lookupU32(dHive, bcs, 999), rawHexD),
-          rawHexD),
-        rawBfsD0)
-      +isEnAdj : Bool = Bool.and(isEnemyTargetKind(kind), Bool.and(U32.is_gt(rawBfsD, 0), U32.is_lt(rawBfsD, 999)))
-      +adjStepBfs : Bool = Bool.or(Bool.and(isDelivHive, Bool.and(U32.is_gt(rawBfsD, 0), U32.is_lt(rawBfsD, 999))), isEnAdj)
-      +adjStepHex : Bool = Bool.or(isDelivHive, isEnAdj)
-      +bfsD1 : U32 = Bool.pick(U32, adjStepBfs, decIfPos(rawBfsD), rawBfsD)
-      +bfsD : U32 = Bool.pick(U32, U32.is_ge(bfsD1, 999), 32, U32.min(bfsD1, 32))
-      +hexD : U32 = U32.min(Bool.pick(U32, adjStepHex, decIfPos(rawHexD), rawHexD), 32)
-      +rawTHive : U32 = lookupU32(dHive, targetStr, 999)
-      +tHiveD : U32 = Bool.pick(U32, U32.is_ge(rawTHive, 999), 32, U32.min(rawTHive, 32))
-      +rawBHive : U32 = lookupU32(dHive, bcs, 999)
-      +bHiveD : U32 = Bool.pick(U32, U32.is_ge(rawBHive, 999), 32, U32.min(rawBHive, 32))
-      +estFl : U32 = lookupU32(estFlowersMap, targetStr, 0)
-      +remRegrow : U32 = U32.mod(turn, 40)
-      +turnsToRegrow : U32 = Bool.pick(U32, U32.is_zero(remRegrow), 0, U32.sub(40, remRegrow))
-      +mt : U32 = Bool.pick(U32, U32.is_zero(maxTurns), 1000, maxTurns)
-      +hc : U32 = Bool.pick(U32, U32.is_zero(hiveCost), 16, hiveCost)
-      +numHives : U32 = U32.from_nat(List.length(&2, Hex.HiveInfo, myHives))
-      +numBees : U32 = U32.from_nat(List.length(&2, Hex.BeeInfo, myBees))
-      +isOn : Bool = computeIsOnTarget(kind, hasFlower, isOwnHive, rawHexD, String.eq(bcs, targetStr))
-      f0 : Policy.I32 = kindFlag(kind, 0n)
-      f1 : Policy.I32 = kindFlag(kind, 1n)
-      f2 : Policy.I32 = kindFlag(kind, 2n)
-      f3 : Policy.I32 = kindFlag(kind, 3n)
-      f4 : Policy.I32 = kindFlag(kind, 4n)
-      f5 : Policy.I32 = deliverStayFlag(kind, hasFlower)
-      f6 : Policy.I32 = Policy.i32Pos(U32.mul(bfsD, 64))
-      f7 : Policy.I32 = Policy.i32Pos(U32.mul(hexD, 64))
-      f8 : Policy.I32 = Policy.i32Pos(U32.mul(tHiveD, 64))
-      f9 : Policy.I32 = Policy.i32Pos(U32.mul(bHiveD, 64))
-      f10 : Policy.I32 = Policy.i32Pos(U32.mul(estFl, 128))
-      f11 : Policy.I32 = boolToQ10(U32.is_eq(estFl, 1))
-      f12 : Policy.I32 = q10Div(turnsToRegrow, 40)
-      f13 : Policy.I32 = boolToQ10(isCashoutTurn(turn, mt))
-      f14 : Policy.I32 = q10Div(lookupU32(adjLivMap, targetStr, 0), 6)
-      f15 : Policy.I32 = boolToQ10(U32.is_ge(myResources, hc))
-      f16 : Policy.I32 = Policy.i32Pos(U32.mul(numHives, 128))
-      f17 : Policy.I32 = q10Div(turn, mt)
-      f18 : Policy.I32 = q10Div(numPlayers, 6)
-      f19 : Policy.I32 = Policy.i32Pos(U32.mul(numBees, 32))
-      f20 : Policy.I32 = Policy.i32Pos(U32.mul(U32.min(myResources, 64), 32))
-      f21 : Policy.I32 = boolToQ10(isOn)
-      f22 : Policy.I32 = q10Div(adjFriendlyBeesCount(allDirs(), bc, ownBeeMap), 6)
-      f23 : Policy.I32 = boolToQ10(lookupBool(enemyAdjMap, targetStr))
-      [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20, f21, f22, f23]
-
-# ============================================================================
-# 10-Dim Q10 Macro Feature Vector (matches train-go/pairwise/features.go)
-# ============================================================================
-
-def buildMacroFeatures(
-  state: Hex.FullGameState,
-  td: TurnData,
-  +remRes: U32,
-  +curBees: U32
-) -> List<&2, Policy.I32>:
-  match state td:
-    case Hex.FullGameState{+turn, +maxTurns, +beeCost, +hiveCost, wallCost, +numPlayers, myPlayer, myResources, hexMap, cells, myBees, myHives} TurnData{fmem, dHive, liv, front, hs, eb, oh, ob, ebm, ea, ef, al, +numLiv, +numHs}:
-      +mt : U32 = Bool.pick(U32, U32.is_zero(maxTurns), 1000, maxTurns)
-      +bc : U32 = Bool.pick(U32, U32.is_zero(beeCost), 6, beeCost)
-      +hc : U32 = Bool.pick(U32, U32.is_zero(hiveCost), 16, hiveCost)
-      +nHives : U32 = U32.from_nat(List.length(&2, Hex.HiveInfo, myHives))
-      +hDenom : U32 = Bool.pick(U32, U32.is_zero(nHives), 1, nHives)
-      m0 : Policy.I32 = q10Div(turn, mt)
-      m1 : Policy.I32 = q10Div(numPlayers, 6)
-      m2 : Policy.I32 = Policy.i32Pos(U32.mul(curBees, 32))
-      m3 : Policy.I32 = Policy.i32Pos(U32.mul(nHives, 128))
-      m4 : Policy.I32 = Policy.i32Pos(U32.mul(U32.min(remRes, 64), 32))
-      m5 : Policy.I32 = boolToQ10(U32.is_ge(remRes, bc))
-      m6 : Policy.I32 = boolToQ10(U32.is_ge(remRes, hc))
-      m7 : Policy.I32 = Policy.i32Pos(U32.div(U32.mul(curBees, 128), hDenom))
-      m8 : Policy.I32 = q10Div(U32.min(numLiv, 60), 40)
-      m9 : Policy.I32 = q10Div(U32.min(numHs, 6), 6)
-      [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9]
+      isDelivHive : Bool = Bool.and(isDeliverTargetKind(kind), Bool.and(hasFlower, isOwnHive))
+      pd : PairDists = computePairDists(bc, target, kind, hasFlower, isDelivHive, beeBFS, dHive)
+      buildPairFeaturesDists(pd, state, td, bee, kind, targetStr, isOwnHive)
 
 # ============================================================================
 # Candidate Generation (with Provable Gating for HiveSite and STAY)
@@ -985,7 +1019,7 @@ def scoredFieldStep(
     case True{}:
       acc
     case False{}:
-      +rawD : U32 = lookupU32(beeBFS, fstr, 999)
+      +rawD : U32 = lookupU32(beeBFS, Hex.coordsKey(fc), 999)
       d : U32 = Bool.pick(U32, U32.is_ge(rawD, 999), U32.add(64, U32.from_nat(Hex.hexDistance(beeCoords, fc))), rawD)
       insertByDist(ScoredCoord{fc, fstr, d, est}, acc)
 
@@ -1051,8 +1085,8 @@ def scoredHiveSitesGo(
   match sites:
     case Nil{}:
       takeScored(4n, acc)
-    case Con{HiveSiteInfo{c, +cs, al, dh}, rest}:
-      +d : U32 = lookupU32(beeBFS, cs, 999)
+    case Con{HiveSiteInfo{+c, +cs, al, dh}, rest}:
+      +d : U32 = lookupU32(beeBFS, Hex.coordsKey(c), 999)
       acc2 : List<&2, ScoredCoord> = Bool.pick(
         List<&2, ScoredCoord>,
         U32.is_lt(d, 999),
@@ -1098,12 +1132,13 @@ def scoredEnemiesGo(
     case Nil{}:
       takeScored(4n, acc)
     case Con{EnemyBeeInfo{+ec, +ecs, +hf}, rest}:
+      +eck : String = Hex.coordsKey(ec)
       keep : Bool = Bool.or(
         hf,
         Bool.or(
           U32.is_gt(lookupU32(estFlowersMap, ecs, 0), 0),
-          U32.is_le(lookupU32(dHive, ecs, 999), 1)))
-      +rawD : U32 = lookupU32(beeBFS, ecs, 999)
+          U32.is_le(lookupU32(dHive, eck, 999), 1)))
+      +rawD : U32 = lookupU32(beeBFS, eck, 999)
       d : U32 = Bool.pick(U32, U32.is_ge(rawD, 999), U32.add(64, U32.from_nat(Hex.hexDistance(beeCoords, ec))), rawD)
       pr : U32 = Bool.pick(U32, hf, 1, 0)
       acc2 : List<&2, ScoredCoord> = Bool.pick(
@@ -1138,7 +1173,7 @@ def scoredFrontiersGo(
       takeScored(3n, acc)
     case Con{+fc, rest}:
       +fstr : String = Hex.coordsShow(fc)
-      +d : U32 = lookupU32(beeBFS, fstr, 999)
+      +d : U32 = lookupU32(beeBFS, Hex.coordsKey(fc), 999)
       acc2 : List<&2, ScoredCoord> = Bool.pick(
         List<&2, ScoredCoord>,
         U32.is_lt(d, 999),
@@ -1297,7 +1332,7 @@ def generateEmptyCandidates(
       cFronts : List<&2, Candidate> = candsFromScored(scoredFrontiersGo(front, beeBFS, Nil{}), TargetFrontier{}, 1n, state, td, bee, beeBFS)
       +other : List<&2, Candidate> = appendCands(cFields, appendCands(cSites, appendCands(cEnemies, cFronts)))
       cStay : List<&2, Candidate> = stayCandidates(
-        isMemField(lookupMem(cm, bcs)),
+        isMemField(lookupMem(cm, Hex.coordsKey(bcoords))),
         lookupU32(efMap, bcs, 0),
         isCashoutTurn(turn, mt),
         isNonEmptyCands(other),
